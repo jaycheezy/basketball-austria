@@ -1387,12 +1387,10 @@ button {
 
 .scouting-team-court-col {
   width: 100%;
-  max-width: 340px;
-  margin: 0 auto;
-  background: rgba(255, 255, 255, 0.025);
-  border: 1px solid var(--border);
-  border-radius: 11px;
-  padding: 9px;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  border: none;
 }
 
 .scouting-insights-col {
@@ -1512,6 +1510,11 @@ button {
     padding: 12px 20px 28px;
     gap: 10px;
   }
+
+  .scouting-team-court-col {
+    max-width: 520px;
+    margin: 0 auto;
+  }
 }
 
 @media (min-width: 920px) {
@@ -1553,6 +1556,8 @@ button {
 
   .scouting-summary-grid.with-court .scouting-team-court-col {
     grid-column: 1 / -1;
+    max-width: 480px;
+    margin: 0 auto;
   }
 
   .scouting-players-grid {
@@ -1575,6 +1580,10 @@ button {
     grid-column: auto;
     max-width: none;
     margin: 0;
+    background: rgba(255, 255, 255, 0.025);
+    border: 1px solid var(--border);
+    border-radius: 11px;
+    padding: 9px;
     display: flex;
     flex-direction: column;
     justify-content: center;

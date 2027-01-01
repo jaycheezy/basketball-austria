@@ -387,6 +387,7 @@ async function buildCardTree(url: URL): Promise<SatoriNode> {
           pbp: 'PLAY-BY-PLAY',
           teamstats: 'TEAM STATS',
           shotchart: 'SHOT CHART',
+          matchup: 'MATCHUP SCOUTING',
         };
         const statusText = live
           ? 'LIVE'

@@ -4,6 +4,7 @@ import {
   formatDateTimeBadge,
   formatPeriodShort,
   isGameFinished,
+  isGameLive,
   normalizeTeamGlowColor,
 } from '../api';
 import type {
@@ -15,6 +16,7 @@ import type {
 import { CourtShotPlot } from './CourtShotPlot';
 import { extractNormalizedShots } from '../seasonShots';
 import { GameFlowChart } from './GameFlowChart';
+import { ScoutMatchupPill } from './MatchupScoutingView';
 
 interface GamecastViewProps {
   detail: FixtureDetailData;
@@ -24,6 +26,7 @@ interface GamecastViewProps {
   standingsByEntity: Record<string, StandingRow>;
   latestFinishedGameId?: string;
   onJumpToGame: (fixtureId: string) => void;
+  onOpenMatchup?: () => void;
   onSwitchTab: (tab: 'boxscore' | 'pbp' | 'teamstats' | 'shotchart') => void;
   onSelectPlayer: (player: PlayerBoxRow, team: Competitor) => void;
   onOpenTeam: (entityId: string) => void;
@@ -37,6 +40,7 @@ export function GamecastView({
   standingsByEntity,
   latestFinishedGameId,
   onJumpToGame,
+  onOpenMatchup,
   onSwitchTab,
   onSelectPlayer,
   onOpenTeam,
@@ -93,8 +97,9 @@ export function GamecastView({
       {/* Scheduled game callout */}
       {!hasStats && !isGameFinished(fixture.status) && (
         <div className="card" style={{ borderColor: 'rgba(59, 130, 246, 0.35)' }}>
-          <div style={{ fontSize: 15, fontWeight: 700, marginBottom: 4 }}>
-            Matchup Preview · {date} at {time}
+          <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 6 }}>
+            <div style={{ fontSize: 15, fontWeight: 700 }}>Matchup Preview · {date} at {time}</div>
+            {onOpenMatchup && !isGameLive(fixture.status) && <ScoutMatchupPill onClick={onOpenMatchup} />}
           </div>
           <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginBottom: 12 }}>
             This fixture has not tipped off yet, so live box score and play-by-play stats

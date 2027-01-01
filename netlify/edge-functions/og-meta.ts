@@ -74,6 +74,7 @@ const MATCH_TAB_LABEL: Record<string, string> = {
   pbp: 'Play-by-Play',
   teamstats: 'Team Stats',
   shotchart: 'Shot Chart',
+  matchup: 'Matchup Scouting',
 };
 
 const TEAM_TAB_LABEL: Record<string, string> = {
@@ -162,7 +163,9 @@ export default async (request: Request, context: Context) => {
           ? `${tabLabel} · ${scoreLine} — ${route.league.shortName}`
           : `${scoreLine}${live ? ' · LIVE' : finished ? ' · Final' : dateStr ? ` · ${dateStr}` : ''} — ${route.league.shortName}`;
       ogTitle = `${scoreLine} (${route.league.shortName})`;
-      description = `${route.league.name}: ${home?.name || hCode} vs ${away?.name || aCode}${hasScore ? ` (${home.score}–${away.score})` : ''}${fx.venue ? ` · ${fx.venue}` : ''}. Box score, play-by-play & shot charts.`;
+      description = route.tab === 'matchup'
+        ? `${route.league.name}: ${home?.name || hCode} vs ${away?.name || aCode}. Pre-game scouting: personnel, shot tendencies and areas to review.`
+        : `${route.league.name}: ${home?.name || hCode} vs ${away?.name || aCode}${hasScore ? ` (${home.score}–${away.score})` : ''}${fx.venue ? ` · ${fx.venue}` : ''}. Box score, play-by-play & shot charts.`;
     }
   } else if ((route.kind === 'scouting' || route.kind === 'team') && route.entityId) {
     const data = await fetchEntityMetaSummary(route.websiteId, route.entityId, route.seasonId, 3200);

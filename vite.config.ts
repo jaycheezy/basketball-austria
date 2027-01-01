@@ -63,12 +63,17 @@ function devLeagueBaselinePlugin(): Plugin {
           let existing = memCache.get(cacheKey) || readDiskCache(cacheKey);
           if (existing) memCache.set(cacheKey, existing);
 
+          const exhaustedProvisional = Object.values(
+            existing?.provisionalFixtures || {}
+          ).filter((p) => p.checks >= 6).length;
+
           const isFresh =
             existing != null &&
             existing.totalShots > 0 &&
             Date.now() - Date.parse(existing.updatedAt || '') < STALE_AFTER_MS &&
             (existing.finishedGamesTotal === 0 ||
-              existing.processedFixtureIds.length >= existing.finishedGamesTotal);
+              existing.processedFixtureIds.length + exhaustedProvisional >=
+                existing.finishedGamesTotal);
 
           if (isFresh && existing) {
             res.statusCode = 200;

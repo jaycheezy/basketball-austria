@@ -1,6 +1,8 @@
 import {
   aggregateZones,
+  classifyShotZone,
   computeShotEfficiencySummary,
+  formatBaselineShortName,
   formatSignedNumber,
   formatSignedPct,
   type LeagueBaseline,
@@ -103,6 +105,10 @@ function computeMacroRegions(
   };
 }
 
+/**
+ * Measures directional tilt strictly across actual perimeter wing/corner 3PT zones
+ * so paint or mid-range shots are never described as wing/corner or perimeter attacks.
+ */
 function computeDirectionalBias(shots: NormalizedShot[]): {
   side: 'left' | 'right' | 'balanced';
   pct: number;
@@ -111,12 +117,12 @@ function computeDirectionalBias(shots: NormalizedShot[]): {
   let left = 0;
   let right = 0;
   for (const s of shots) {
-    // Ignore shots straight in front of the basket / top dead center
-    if (s.svgX < 64) left += 1;
-    else if (s.svgX > 86) right += 1;
+    const zid = classifyShotZone(s);
+    if (zid === 'three_corner_l' || zid === 'three_wing_l') left += 1;
+    else if (zid === 'three_corner_r' || zid === 'three_wing_r') right += 1;
   }
   const sample = left + right;
-  if (sample < 10) return { side: 'balanced', pct: 50, sample };
+  if (sample < 12) return { side: 'balanced', pct: 50, sample };
   const leftPct = (left / sample) * 100;
   if (leftPct >= 61) return { side: 'left', pct: Math.round(leftPct), sample };
   if (leftPct <= 39) return { side: 'right', pct: Math.round(100 - leftPct), sample };
@@ -181,7 +187,7 @@ function describeTendency(
   summary: ShotEfficiencySummary,
   baseline: LeagueBaseline,
   bias: ReturnType<typeof computeDirectionalBias>,
-  leagueName: string
+  compName: string
 ): string {
   const rim = Math.round(summary.diet.rimPct);
   const mid = Math.round(summary.diet.midPct);
@@ -194,13 +200,13 @@ function describeTendency(
   if (three >= rim && three >= 40) {
     const deltaStr =
       Math.abs(threeDelta) >= 4
-        ? ` (${threeDelta > 0 ? '+' : ''}${threeDelta}% vs ${leagueName} avg)`
+        ? ` (${threeDelta > 0 ? '+' : ''}${threeDelta}% vs ${compName})`
         : '';
     dietPart = `Takes ${three}% of shots from 3PT${deltaStr} and ${rim}% in the paint`;
   } else if (rim >= 45) {
     const deltaStr =
       Math.abs(rimDelta) >= 4
-        ? ` (${rimDelta > 0 ? '+' : ''}${rimDelta}% vs ${leagueName} avg)`
+        ? ` (${rimDelta > 0 ? '+' : ''}${rimDelta}% vs ${compName})`
         : '';
     dietPart = `Lives in the paint (${rim}% of attempts${deltaStr}) with ${three}% from 3PT`;
   } else {
@@ -237,7 +243,7 @@ export function generateShotInsights(params: {
     leagueLabel,
   } = params;
 
-  const leagueName = leagueLabel || 'league';
+  const compName = formatBaselineShortName(baseline, leagueLabel);
   const { subject } = formatSubject(subjectName);
   const archetype = classifyArchetype(summary, baseline);
   const bias = computeDirectionalBias(shots);
@@ -275,10 +281,10 @@ export function generateShotInsights(params: {
           : metric === 'volume'
           ? 'Brighter = more points'
           : metric === 'pps'
-          ? 'Red = high pts/shot · Blue = low'
-          : `Red = above ${leagueName} avg · Blue = below`,
+          ? 'Red = high pts/FGA · Blue = low'
+          : `Red = above ${compName} · Blue = below`,
       archetype: 'Small Sample',
-      headline: `${subject} has ${summary.made}-${summary.attempts} FG (${summary.points} PTS, ${summary.pps.toFixed(2)} PPS) in this sample — efficiency colors stabilize after 15+ attempts.`,
+      headline: `${subject} has ${summary.made}-${summary.attempts} FG (${summary.points} PTS, ${summary.pps.toFixed(2)} pts/FGA) in this sample — efficiency colors stabilize after 15+ attempts.`,
       bullets: [
         {
           kind: 'tendency',
@@ -294,7 +300,7 @@ export function generateShotInsights(params: {
   const tendencyBullet: ShotInsightBullet = {
     kind: 'tendency',
     label: 'Tendency',
-    text: describeTendency(summary, baseline, bias, leagueName),
+    text: describeTendency(summary, baseline, bias, compName),
   };
 
   // --- DOTS VIEW ---
@@ -303,7 +309,12 @@ export function generateShotInsights(params: {
       (a, b) => b.points - a.points || b.attempts - a.attempts
     )[0];
     const coldest = [...qualifiedZones]
-      .filter((z) => z.relPct <= -4)
+      .filter(
+        (z) =>
+          z.zone.id !== topVol?.zone.id &&
+          z.relPct <= -4 &&
+          z.pct < (z.zone.isThree ? 34 : 48)
+      )
       .sort((a, b) => a.relPct * Math.sqrt(a.attempts) - b.relPct * Math.sqrt(b.attempts))[0];
 
     const bullets: ShotInsightBullet[] = [tendencyBullet];
@@ -331,14 +342,14 @@ export function generateShotInsights(params: {
     };
   }
 
-  // --- VIEW 1: VS AVG (Relative Efficiency vs League Average) ---
+  // --- VIEW 1: VS AVG (Relative Efficiency vs Comparator) ---
   if (metric === 'vsAvg') {
     const overallStatus =
       summary.pointsOverExpected >= 4
-        ? `outperforms ${leagueName} averages by ${formatSignedNumber(summary.pointsOverExpected, 1)} points over expected (${summary.efgPct.toFixed(1)}% eFG%)`
+        ? `outperforms ${compName} by ${formatSignedNumber(summary.pointsOverExpected, 1)} points over expected (${summary.efgPct.toFixed(1)}% eFG%)`
         : summary.pointsOverExpected <= -4
-        ? `trails ${leagueName} averages by ${Math.abs(summary.pointsOverExpected).toFixed(1)} points below expected (${summary.efgPct.toFixed(1)}% eFG%)`
-        : `shoots close to ${leagueName} averages (${formatSignedNumber(summary.pointsOverExpected, 1)} pts vs expected, ${summary.efgPct.toFixed(1)}% eFG%)`;
+        ? `trails ${compName} by ${Math.abs(summary.pointsOverExpected).toFixed(1)} points below expected (${summary.efgPct.toFixed(1)}% eFG%)`
+        : `shoots close to ${compName} (${formatSignedNumber(summary.pointsOverExpected, 1)} pts vs expected, ${summary.efgPct.toFixed(1)}% eFG%)`;
 
     const shotQualityNote =
       summary.xPps >= baseline.overallPps + 0.035
@@ -360,20 +371,19 @@ export function generateShotInsights(params: {
     if (hotZones.length >= 2) {
       const a = hotZones[0];
       const b = hotZones[1];
-      strengthText = `Red zones highlight above-average shooting in ${zoneNameLower(a)} (${a.pct.toFixed(0)}%, ${formatSignedPct(a.relPct, 1)} vs avg) and ${zoneNameLower(b)} (${b.pct.toFixed(0)}%, ${formatSignedPct(b.relPct, 1)}).`;
+      strengthText = `Red zones highlight above-baseline shooting in ${zoneNameLower(a)} (${a.pct.toFixed(0)}%, ${formatSignedPct(a.relPct, 1)}) and ${zoneNameLower(b)} (${b.pct.toFixed(0)}%, ${formatSignedPct(b.relPct, 1)}).`;
     } else if (hotZones.length === 1) {
       const a = hotZones[0];
-      strengthText = `Biggest edge over ${leagueName} averages is ${zoneNameLower(a)}, converting ${a.made}-${a.attempts} (${a.pct.toFixed(0)}% FG, ${formatSignedPct(a.relPct, 1)} vs avg).`;
+      strengthText = `Biggest edge over ${compName} is ${zoneNameLower(a)}, converting ${a.made}-${a.attempts} (${a.pct.toFixed(0)}% FG, ${formatSignedPct(a.relPct, 1)}).`;
     } else {
-      // Fallback to best macro region
       const bestMacro = [macros.paint, macros.three, macros.mid]
         .filter((m) => m.attempts >= 5)
         .sort((a, b) => b.relPct - a.relPct)[0];
       strengthText = bestMacro
         ? bestMacro.relPct >= 0
-          ? `Steadiest relative efficiency comes from ${bestMacro.label} (${bestMacro.pct.toFixed(1)}% FG, ${formatSignedPct(bestMacro.relPct, 1)} vs avg on ${bestMacro.attempts} FGA).`
-          : `Holds closest to ${leagueName} pace in ${bestMacro.label} (${bestMacro.pct.toFixed(1)}% FG, ${formatSignedPct(bestMacro.relPct, 1)} vs avg).`
-        : `Consistent near-average finishing across active spots on the floor.`;
+          ? `Steadiest relative efficiency comes from ${bestMacro.label} (${bestMacro.pct.toFixed(1)}% FG, ${formatSignedPct(bestMacro.relPct, 1)} vs ${compName} on ${bestMacro.attempts} FGA).`
+          : `Holds closest to ${compName} in ${bestMacro.label} (${bestMacro.pct.toFixed(1)}% FG, ${formatSignedPct(bestMacro.relPct, 1)}).`
+        : `Not enough volume in any single zone to establish a clear edge yet.`;
     }
 
     let weaknessText: string;
@@ -382,26 +392,26 @@ export function generateShotInsights(params: {
     if (coldZones.length >= 2) {
       const a = coldZones[0];
       const b = coldZones[1];
-      weaknessText = `Blue pockets flag below-average conversion in ${zoneNameLower(a)} (${a.pct.toFixed(0)}%, ${formatSignedPct(a.relPct, 1)} vs avg) and ${zoneNameLower(b)} (${b.pct.toFixed(0)}%, ${formatSignedPct(b.relPct, 1)}).`;
+      weaknessText = `Blue pockets flag below-baseline conversion in ${zoneNameLower(a)} (${a.pct.toFixed(0)}%, ${formatSignedPct(a.relPct, 1)}) and ${zoneNameLower(b)} (${b.pct.toFixed(0)}%, ${formatSignedPct(b.relPct, 1)}).`;
     } else if (coldZones.length === 1) {
       const a = coldZones[0];
-      weaknessText = `Main cold spot vs ${leagueName} norms is ${zoneNameLower(a)} at ${a.made}-${a.attempts} (${a.pct.toFixed(0)}% FG, ${formatSignedPct(a.relPct, 1)} vs avg).`;
+      weaknessText = `Main cold spot vs ${compName} is ${zoneNameLower(a)} at ${a.made}-${a.attempts} (${a.pct.toFixed(0)}% FG, ${formatSignedPct(a.relPct, 1)}).`;
     } else {
       const worstMacro = [macros.paint, macros.three, macros.mid]
         .filter((m) => m.attempts >= 5)
         .sort((a, b) => a.relPct - b.relPct)[0];
       if (worstMacro && worstMacro.relPct <= -3) {
-        weaknessText = `Cools off overall from ${worstMacro.label} (${worstMacro.pct.toFixed(1)}% FG, ${formatSignedPct(worstMacro.relPct, 1)} vs avg on ${worstMacro.attempts} FGA).`;
+        weaknessText = `Cools off overall from ${worstMacro.label} (${worstMacro.pct.toFixed(1)}% FG, ${formatSignedPct(worstMacro.relPct, 1)} vs ${compName} on ${worstMacro.attempts} FGA).`;
       } else {
         weaknessLabel = 'No Major Leaks';
         weaknessKind = 'note';
-        weaknessText = `No glaring cold zones — shoots near or above ${leagueName} averages across all high-volume areas.`;
+        weaknessText = `No glaring cold zones — shoots near or above ${compName} across all high-volume areas.`;
       }
     }
 
     return {
       viewTitle: 'VS AVG SCOUTING READ',
-      colorKeyHint: `Red = beats ${leagueName} avg · Blue = trails · Bigger hex = more shots`,
+      colorKeyHint: `Red = beats ${compName} · Blue = trails · Bigger hex = more shots`,
       archetype: archetype.badge,
       headline: `${subject} is ${archetype.phrase} who ${overallStatus}, ${shotQualityNote}.`,
       bullets: [
@@ -412,19 +422,19 @@ export function generateShotInsights(params: {
     };
   }
 
-  // --- VIEW 2: PPS (Points Per Shot / Expected Value) ---
+  // --- VIEW 2: PPS (Points Per Field-Goal Attempt) ---
   if (metric === 'pps') {
     const ppsDiff = summary.pps - baseline.overallPps;
     const ppsRating =
       ppsDiff >= 0.08
         ? 'highly efficient'
         : ppsDiff >= 0.03
-        ? 'above-average'
+        ? 'above-baseline'
         : ppsDiff <= -0.09
-        ? 'below-average'
+        ? 'below-baseline'
         : ppsDiff <= -0.045
-        ? 'slightly below-average'
-        : 'league-average';
+        ? 'slightly below-baseline'
+        : 'on-par';
 
     const topPpsZones = [...qualifiedZones]
       .filter((z) => z.pps >= 1.08)
@@ -460,7 +470,7 @@ export function generateShotInsights(params: {
       weaknessText = `Blue zones drag down efficiency: ${zoneNameLower(a)} yields ${a.pps.toFixed(2)} PPS (${a.made}-${a.attempts}) and ${zoneNameLower(b)} yields ${b.pps.toFixed(2)} PPS (${b.made}-${b.attempts}).`;
     } else if (lowPpsZones.length === 1) {
       const a = lowPpsZones[0];
-      weaknessText = `Lowest return is ${zoneNameLower(a)} at just ${a.pps.toFixed(2)} PPS (${a.made}-${a.attempts}) — well under the ${baseline.overallPps.toFixed(2)} ${leagueName} mark.`;
+      weaknessText = `Lowest return is ${zoneNameLower(a)} at just ${a.pps.toFixed(2)} PPS (${a.made}-${a.attempts}) — well under the ${baseline.overallPps.toFixed(2)} ${compName} mark.`;
     } else {
       const worstMacro = [macros.paint, macros.three, macros.mid]
         .filter((m) => m.attempts >= 5)
@@ -470,15 +480,15 @@ export function generateShotInsights(params: {
       } else {
         weaknessLabel = 'Strong Shot Value';
         weaknessKind = 'note';
-        weaknessText = `Avoids low-return areas — generates solid points per shot across every major zone.`;
+        weaknessText = `Avoids low-return areas — generates solid points per FGA across every major zone.`;
       }
     }
 
     return {
       viewTitle: 'POINTS PER SHOT READ',
-      colorKeyHint: `Red = >1.15 PPS (high value) · Blue = <0.85 PPS · ${leagueName} avg ${baseline.overallPps.toFixed(2)}`,
+      colorKeyHint: `Red = >1.15 PPS (high value) · Blue = <0.85 PPS · ${compName} ${baseline.overallPps.toFixed(2)}`,
       archetype: archetype.badge,
-      headline: `${subject} averages ${summary.pps.toFixed(2)} points per shot — a ${ppsRating} return compared to the ${baseline.overallPps.toFixed(2)} ${leagueName} baseline (3PTs count 1.5× here).`,
+      headline: `${subject} averages ${summary.pps.toFixed(2)} points per FGA — a ${ppsRating} return compared to the ${baseline.overallPps.toFixed(2)} ${compName} (3PTs count 1.5× here).`,
       bullets: [
         tendencyBullet,
         { kind: 'strength', label: 'Best Return', text: strengthText },
@@ -620,15 +630,65 @@ export function generateTeamShotInsights(params: {
     leagueLabel,
   } = params;
 
-  const leagueName = leagueLabel || 'league';
+  const compName = formatBaselineShortName(baseline, leagueLabel);
   const archetype = classifyTeamArchetype(summary, baseline);
   const bias = computeDirectionalBias(teamShots);
   const macros = computeMacroRegions(zoneStats, summary.attempts);
   const activeZones = zoneStats.filter((z) => z.attempts > 0);
   const minZoneAtt = Math.max(8, Math.min(24, Math.round(summary.attempts * 0.035)));
   const qualifiedZones = activeZones.filter((z) => z.attempts >= minZoneAtt);
+  const minMacroAtt = Math.max(8, Math.round(summary.attempts * 0.05));
+  const qualifiedMacros = [macros.paint, macros.three, macros.mid].filter(
+    (m) => m.attempts >= minMacroAtt
+  );
 
-  // Tendency bullet (team shot profile + floor bias)
+  // Small-sample team fast path (< 25 team FGA) — describe counts without efficiency verdicts
+  if (summary.attempts < 25) {
+    const topZone = [...activeZones].sort(
+      (a, b) => b.attempts - a.attempts || b.points - a.points
+    )[0];
+    const rim = Math.round(summary.diet.rimPct);
+    const mid = Math.round(summary.diet.midPct);
+    const three = Math.round(summary.diet.threePct);
+    return {
+      viewTitle:
+        mode === 'dots'
+          ? 'TEAM SHOT SUMMARY'
+          : metric === 'pps'
+          ? 'TEAM PPS SUMMARY'
+          : metric === 'volume'
+          ? 'TEAM SCORING SUMMARY'
+          : 'TEAM VS AVG SUMMARY',
+      colorKeyHint:
+        mode === 'dots'
+          ? '● Made · × Missed'
+          : metric === 'volume'
+          ? 'Brighter gold/red = most team points'
+          : metric === 'pps'
+          ? `Red = >1.15 pts/FGA · Blue = <0.85`
+          : `Red = above ${compName} · Blue = below`,
+      archetype: 'Small Sample',
+      headline: `${teamName} is ${summary.made}-${summary.attempts} FG (${summary.points} PTS, ${summary.pps.toFixed(2)} pts/FGA) in this tracked sample — team efficiency verdicts stabilize after 25+ attempts.`,
+      bullets: [
+        {
+          kind: 'tendency',
+          label: 'Shot Mix',
+          text: `Recorded ${rim}% paint, ${mid}% mid-range, and ${three}% 3PT across ${summary.attempts} tracked attempts.`,
+        },
+        ...(topZone
+          ? [
+              {
+                kind: 'note' as const,
+                label: 'Primary Volume',
+                text: `Most attempts so far came from ${zoneNameLower(topZone)} (${topZone.made}-${topZone.attempts}, ${topZone.pct.toFixed(0)}% FG).`,
+              },
+            ]
+          : []),
+      ],
+    };
+  }
+
+  // Tendency bullet (team shot profile + wing/corner 3PT directional bias)
   const rim = Math.round(summary.diet.rimPct);
   const mid = Math.round(summary.diet.midPct);
   const three = Math.round(summary.diet.threePct);
@@ -636,10 +696,10 @@ export function generateTeamShotInsights(params: {
   const threeDelta = Math.round(summary.diet.threePct - baseline.diet.threePct);
 
   const rimTag =
-    Math.abs(rimDelta) >= 3 ? ` (${rimDelta > 0 ? '+' : ''}${rimDelta}% vs ${leagueName})` : '';
+    Math.abs(rimDelta) >= 3 ? ` (${rimDelta > 0 ? '+' : ''}${rimDelta}% vs ${compName})` : '';
   const threeTag =
     Math.abs(threeDelta) >= 3
-      ? ` (${threeDelta > 0 ? '+' : ''}${threeDelta}% vs ${leagueName})`
+      ? ` (${threeDelta > 0 ? '+' : ''}${threeDelta}% vs ${compName})`
       : '';
 
   let tendencyText = `Generates ${rim}% of looks in the paint${rimTag} and ${three}% from 3PT${threeTag}`;
@@ -649,7 +709,7 @@ export function generateTeamShotInsights(params: {
     tendencyText += `, with ${mid}% from mid-range.`;
   }
   if (bias.side !== 'balanced') {
-    tendencyText += ` Perimeter attacks lean ${bias.side} (${bias.pct}% of wing/corner shots).`;
+    tendencyText += ` Wing/corner 3PT volume leans ${bias.side} (${bias.pct}% of ${bias.sample} wing/corner 3s).`;
   }
 
   // Rotation & depth bullet
@@ -693,7 +753,7 @@ export function generateTeamShotInsights(params: {
     };
   }
 
-  // Defensive shell bullet (from opponent shots in the same tracked games)
+  // Opponent shooting bullet (factual opponent FG%/eFG% without over-inferring defensive scheme)
   let defenseBullet: ShotInsightBullet | null = null;
   if (opponentShots.length >= 60) {
     const oppZones = aggregateZones(opponentShots, baseline);
@@ -701,35 +761,32 @@ export function generateTeamShotInsights(params: {
     const oppMinAtt = Math.max(8, Math.min(20, Math.round(opponentShots.length * 0.035)));
     const oppQual = oppZones.filter((z) => z.attempts >= oppMinAtt);
 
-    const leakZone = [...oppQual]
-      .filter((z) => z.relPct >= 3.0)
-      .sort((a, b) => b.relPct * Math.sqrt(b.attempts) - a.relPct * Math.sqrt(a.attempts))[0];
-    const lockdownZone = [...oppQual]
-      .filter((z) => z.relPct <= -3.0)
-      .sort((a, b) => a.relPct * Math.sqrt(a.attempts) - b.relPct * Math.sqrt(b.attempts))[0];
+    let defDetail = `Opponents shoot ${oppSummary.efgPct.toFixed(1)}% eFG% (${oppSummary.pps.toFixed(2)} pts/FGA on ${opponentShots.length.toLocaleString()} FGA)`;
 
-    const oppRelEfg = oppSummary.efgPct - baseline.overallEfgPct;
-    const defVerdict =
-      oppRelEfg <= -2.0
-        ? 'stiff defense'
-        : oppRelEfg >= 2.0
-        ? 'generous defense'
-        : 'league-average defense';
+    if (baseline.source === 'league') {
+      const highZone = [...oppQual]
+        .filter((z) => z.relPct >= 3.0)
+        .sort((a, b) => b.relPct * Math.sqrt(b.attempts) - a.relPct * Math.sqrt(a.attempts))[0];
+      const lowZone = [...oppQual]
+        .filter((z) => z.relPct <= -3.0)
+        .sort((a, b) => a.relPct * Math.sqrt(a.attempts) - b.relPct * Math.sqrt(b.attempts))[0];
 
-    let defDetail = `Allows ${oppSummary.efgPct.toFixed(1)}% opponent eFG% (${oppSummary.pps.toFixed(2)} PPS, ${defVerdict})`;
-    if (leakZone && lockdownZone) {
-      defDetail += ` — vulnerable in ${zoneNameLower(leakZone)} (${leakZone.pct.toFixed(0)}%, ${formatSignedPct(leakZone.relPct, 1)}), but locks down ${zoneNameLower(lockdownZone)} (${lockdownZone.pct.toFixed(0)}%, ${formatSignedPct(lockdownZone.relPct, 1)}).`;
-    } else if (leakZone) {
-      defDetail += ` — opponents punish ${zoneNameLower(leakZone)} (${leakZone.pct.toFixed(0)}%, ${formatSignedPct(leakZone.relPct, 1)} vs avg).`;
-    } else if (lockdownZone) {
-      defDetail += ` — strongest resistance in ${zoneNameLower(lockdownZone)} (${lockdownZone.pct.toFixed(0)}%, ${formatSignedPct(lockdownZone.relPct, 1)} vs avg).`;
+      if (highZone && lowZone) {
+        defDetail += ` — highest vs ${compName} in ${zoneNameLower(highZone)} (${highZone.pct.toFixed(0)}%, ${formatSignedPct(highZone.relPct, 1)}), lowest in ${zoneNameLower(lowZone)} (${lowZone.pct.toFixed(0)}%, ${formatSignedPct(lowZone.relPct, 1)}).`;
+      } else if (highZone) {
+        defDetail += ` — highest vs ${compName} in ${zoneNameLower(highZone)} (${highZone.pct.toFixed(0)}%, ${formatSignedPct(highZone.relPct, 1)}).`;
+      } else if (lowZone) {
+        defDetail += ` — lowest vs ${compName} in ${zoneNameLower(lowZone)} (${lowZone.pct.toFixed(0)}%, ${formatSignedPct(lowZone.relPct, 1)}).`;
+      } else {
+        defDetail += ` — close to ${compName} across all major zones.`;
+      }
     } else {
-      defDetail += ` fairly evenly across the floor.`;
+      defDetail += ` across tracked games.`;
     }
 
     defenseBullet = {
       kind: 'defense',
-      label: 'Defensive Shell',
+      label: 'Opponent Shooting',
       text: defDetail,
     };
   }
@@ -746,7 +803,12 @@ export function generateTeamShotInsights(params: {
       (a, b) => b.points - a.points || b.attempts - a.attempts
     )[0];
     const coldZone = [...qualifiedZones]
-      .filter((z) => z.relPct <= -3)
+      .filter(
+        (z) =>
+          z.zone.id !== topZone?.zone.id &&
+          z.relPct <= -3 &&
+          z.pct < (z.zone.isThree ? 34 : 48)
+      )
       .sort((a, b) => a.relPct * Math.sqrt(a.attempts) - b.relPct * Math.sqrt(b.attempts))[0];
 
     viewTitle = 'TEAM SHOT SELECTION READ';
@@ -773,16 +835,16 @@ export function generateTeamShotInsights(params: {
   } else if (metric === 'vsAvg') {
     const status =
       summary.pointsOverExpected >= 10
-        ? `beats ${leagueName} shooting norms by ${formatSignedNumber(summary.pointsOverExpected, 1)} pts over expected (${summary.efgPct.toFixed(1)}% eFG%)`
+        ? `beats ${compName} by ${formatSignedNumber(summary.pointsOverExpected, 1)} pts over expected (${summary.efgPct.toFixed(1)}% eFG%)`
         : summary.pointsOverExpected <= -10
-        ? `trails ${leagueName} shooting norms by ${Math.abs(summary.pointsOverExpected).toFixed(1)} pts below expected (${summary.efgPct.toFixed(1)}% eFG%)`
-        : `converts right around ${leagueName} norms (${formatSignedNumber(summary.pointsOverExpected, 1)} pts vs expected, ${summary.efgPct.toFixed(1)}% eFG%)`;
+        ? `trails ${compName} by ${Math.abs(summary.pointsOverExpected).toFixed(1)} pts below expected (${summary.efgPct.toFixed(1)}% eFG%)`
+        : `converts right around ${compName} (${formatSignedNumber(summary.pointsOverExpected, 1)} pts vs expected, ${summary.efgPct.toFixed(1)}% eFG%)`;
 
     const quality =
       summary.xPps >= baseline.overallPps + 0.025
-        ? 'while creating high-quality looks'
+        ? 'while creating high-value looks'
         : summary.xPps <= baseline.overallPps - 0.025
-        ? 'while settling for tougher shot locations'
+        ? 'while taking lower-value shot locations'
         : 'on balanced-value looks';
 
     const hot = [...qualifiedZones]
@@ -793,49 +855,53 @@ export function generateTeamShotInsights(params: {
       .sort((a, b) => a.relPct * Math.sqrt(a.attempts) - b.relPct * Math.sqrt(b.attempts));
 
     viewTitle = 'TEAM VS AVG SCOUTING READ';
-    colorKeyHint = `Red = beats ${leagueName} avg · Blue = trails · Bigger hex = higher volume`;
+    colorKeyHint = `Red = beats ${compName} · Blue = trails · Bigger hex = higher volume`;
     headline = `${teamName} runs ${archetype.phrase} that ${status}, ${quality}.`;
 
     if (hot.length >= 2) {
       strengthBullet = {
         kind: 'strength',
         label: 'Team Strength',
-        text: `Red zones beat ${leagueName} averages in ${zoneNameLower(hot[0])} (${hot[0].pct.toFixed(0)}%, ${formatSignedPct(hot[0].relPct, 1)}) and ${zoneNameLower(hot[1])} (${hot[1].pct.toFixed(0)}%, ${formatSignedPct(hot[1].relPct, 1)}).`,
+        text: `Red zones beat ${compName} in ${zoneNameLower(hot[0])} (${hot[0].pct.toFixed(0)}%, ${formatSignedPct(hot[0].relPct, 1)}) and ${zoneNameLower(hot[1])} (${hot[1].pct.toFixed(0)}%, ${formatSignedPct(hot[1].relPct, 1)}).`,
       };
     } else if (hot.length === 1) {
       strengthBullet = {
         kind: 'strength',
         label: 'Team Strength',
-        text: `Clearest offensive edge is ${zoneNameLower(hot[0])} at ${hot[0].made}-${hot[0].attempts} (${hot[0].pct.toFixed(0)}% FG, ${formatSignedPct(hot[0].relPct, 1)} vs avg).`,
+        text: `Clearest offensive edge is ${zoneNameLower(hot[0])} at ${hot[0].made}-${hot[0].attempts} (${hot[0].pct.toFixed(0)}% FG, ${formatSignedPct(hot[0].relPct, 1)} vs ${compName}).`,
       };
     } else {
-      const bestMacro = [macros.paint, macros.three, macros.mid].sort(
-        (a, b) => b.relPct - a.relPct
-      )[0];
-      strengthBullet = {
-        kind: 'strength',
-        label: 'Team Strength',
-        text: `Steadiest relative efficiency comes from ${bestMacro.label} (${bestMacro.pct.toFixed(1)}% FG, ${formatSignedPct(bestMacro.relPct, 1)} vs ${leagueName} avg).`,
-      };
+      const bestMacro = [...qualifiedMacros].sort((a, b) => b.relPct - a.relPct)[0];
+      strengthBullet = bestMacro
+        ? {
+            kind: bestMacro.relPct >= 0 ? 'strength' : 'note',
+            label: bestMacro.relPct >= 0 ? 'Team Strength' : 'Steadiest Area',
+            text: `Steadiest relative efficiency comes from ${bestMacro.label} (${bestMacro.pct.toFixed(1)}% FG, ${formatSignedPct(bestMacro.relPct, 1)} vs ${compName} on ${bestMacro.attempts} FGA).`,
+          }
+        : {
+            kind: 'note',
+            label: 'Balanced Profile',
+            text: 'Not enough volume in any single zone to establish a clear edge yet.',
+          };
     }
 
     if (cold.length >= 2) {
       weaknessBullet = {
         kind: 'weakness',
         label: 'Team Weakness',
-        text: `Blue areas trail ${leagueName} norms in ${zoneNameLower(cold[0])} (${cold[0].pct.toFixed(0)}%, ${formatSignedPct(cold[0].relPct, 1)}) and ${zoneNameLower(cold[1])} (${cold[1].pct.toFixed(0)}%, ${formatSignedPct(cold[1].relPct, 1)}).`,
+        text: `Blue areas trail ${compName} in ${zoneNameLower(cold[0])} (${cold[0].pct.toFixed(0)}%, ${formatSignedPct(cold[0].relPct, 1)}) and ${zoneNameLower(cold[1])} (${cold[1].pct.toFixed(0)}%, ${formatSignedPct(cold[1].relPct, 1)}).`,
       };
     } else if (cold.length === 1) {
       weaknessBullet = {
         kind: 'weakness',
         label: 'Team Weakness',
-        text: `Primary offensive drag is ${zoneNameLower(cold[0])} at ${cold[0].made}-${cold[0].attempts} (${cold[0].pct.toFixed(0)}% FG, ${formatSignedPct(cold[0].relPct, 1)} vs avg).`,
+        text: `Primary offensive drag is ${zoneNameLower(cold[0])} at ${cold[0].made}-${cold[0].attempts} (${cold[0].pct.toFixed(0)}% FG, ${formatSignedPct(cold[0].relPct, 1)} vs ${compName}).`,
       };
     } else {
       weaknessBullet = {
         kind: 'note',
         label: 'No Major Leaks',
-        text: `Consistent across the floor — no high-volume zone dips meaningfully below ${leagueName} averages.`,
+        text: `Consistent across the floor — no high-volume zone dips meaningfully below ${compName}.`,
       };
     }
   } else if (metric === 'pps') {
@@ -844,12 +910,12 @@ export function generateTeamShotInsights(params: {
       ppsDiff >= 0.06
         ? 'an elite'
         : ppsDiff >= 0.02
-        ? 'an above-average'
+        ? 'an above-baseline'
         : ppsDiff <= -0.06
-        ? 'a below-average'
+        ? 'a below-baseline'
         : ppsDiff <= -0.025
-        ? 'a slightly below-average'
-        : 'a league-average';
+        ? 'a slightly below-baseline'
+        : 'an on-par';
 
     const best = [...qualifiedZones]
       .filter((z) => z.pps >= 1.08)
@@ -859,8 +925,8 @@ export function generateTeamShotInsights(params: {
       .sort((a, b) => (a.pps - 0.95) * Math.sqrt(a.attempts) - (b.pps - 0.95) * Math.sqrt(b.attempts));
 
     viewTitle = 'TEAM POINTS PER SHOT READ';
-    colorKeyHint = `Red = >1.15 PPS (high value) · Blue = <0.85 PPS · ${leagueName} avg ${baseline.overallPps.toFixed(2)}`;
-    headline = `${teamName} averages ${summary.pps.toFixed(2)} points per shot — ${rating} return vs the ${baseline.overallPps.toFixed(2)} ${leagueName} average (3PTs count 1.5×).`;
+    colorKeyHint = `Red = >1.15 PPS (high value) · Blue = <0.85 PPS · ${compName} ${baseline.overallPps.toFixed(2)}`;
+    headline = `${teamName} averages ${summary.pps.toFixed(2)} points per FGA — ${rating} return vs the ${baseline.overallPps.toFixed(2)} ${compName} (3PTs count 1.5×).`;
 
     if (best.length >= 2) {
       strengthBullet = {
@@ -875,12 +941,18 @@ export function generateTeamShotInsights(params: {
         text: `Most rewarding offense comes from ${zoneNameLower(best[0])} at ${best[0].pps.toFixed(2)} PPS (${best[0].made}-${best[0].attempts}, ${best[0].points} PTS).`,
       };
     } else {
-      const topM = [macros.paint, macros.three, macros.mid].sort((a, b) => b.pps - a.pps)[0];
-      strengthBullet = {
-        kind: 'strength',
-        label: 'Best Return',
-        text: `Best overall return comes from ${topM.label} at ${topM.pps.toFixed(2)} PPS across ${topM.attempts} FGA.`,
-      };
+      const topM = [...qualifiedMacros].sort((a, b) => b.pps - a.pps)[0];
+      strengthBullet = topM
+        ? {
+            kind: 'strength',
+            label: 'Best Return',
+            text: `Best overall return comes from ${topM.label} at ${topM.pps.toFixed(2)} PPS across ${topM.attempts} FGA.`,
+          }
+        : {
+            kind: 'note',
+            label: 'Even Return',
+            text: `Not enough volume in any single zone to separate top PPS spots yet.`,
+          };
     }
 
     if (worst.length >= 2) {
@@ -899,7 +971,7 @@ export function generateTeamShotInsights(params: {
       weaknessBullet = {
         kind: 'note',
         label: 'Strong Shot Value',
-        text: `Avoids low-return possessions — produces solid PPS across every active court zone.`,
+        text: `Avoids low-return spots — produces solid points per FGA across every active court zone.`,
       };
     }
   } else {

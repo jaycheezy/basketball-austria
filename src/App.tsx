@@ -11,6 +11,7 @@ import { BottomNav, type MainScreen } from './components/BottomNav';
 import { BoxScoreView } from './components/BoxScoreView';
 import { type ShotMetric, type ShotPlotMode } from './components/CourtShotPlot';
 import { GamecastView } from './components/GamecastView';
+import { MatchupScoutingView } from './components/MatchupScoutingView';
 import { GamesBrowserView } from './components/GamesBrowserView';
 import { LeadersView } from './components/LeadersView';
 import { PersonDetailView } from './components/PersonDetailView';
@@ -60,6 +61,7 @@ export function App() {
 
   const [leagueKey, setLeagueKey] = useState<string>(initial.leagueKey);
   const [screen, setScreen] = useState<MainScreen>(initial.screen);
+  const isMatchupScreen = screen === 'matchup';
   const [matchTab, setMatchTab] = useState<MatchTab>(initial.matchTab);
   const [teamTab, setTeamTab] = useState<TeamTab>(initial.teamTab);
   const [personTab, setPersonTab] = useState<PersonTab>(initial.personTab);
@@ -67,6 +69,10 @@ export function App() {
   const [scoutingMetric, setScoutingMetric] = useState<ShotMetric>(initial.scoutingMetric);
 
   const [games, setGames] = useState<FixtureSummary[]>([]);
+  const [gamesContext, setGamesContext] = useState<{
+    websiteId: string;
+    seasonId: string;
+  }>({ websiteId: '', seasonId: '' });
   const [resolvedSeasonId, setResolvedSeasonId] = useState<string>(
     initial.seasonOverride || ''
   );
@@ -291,20 +297,33 @@ export function App() {
   }, [games]);
 
   const loadLeagueData = useCallback(
-    async (targetLeagueKey: string, autoPickGame: boolean) => {
+    async (
+      targetLeagueKey: string,
+      autoPickGame: boolean,
+      seasonOverride?: string | null,
+      websiteOverride?: string | null
+    ) => {
       const cfg = LEAGUES.find((l) => l.key === targetLeagueKey) || DEFAULT_LEAGUE;
+      const targetWebsiteId = websiteOverride || cfg.websiteId;
+      const targetSeasonId = seasonOverride || cfg.seasonId;
       setGamesLoading(true);
       setStandingsLoading(true);
+      setGames([]);
+      setGamesContext({ websiteId: '', seasonId: '' });
 
       try {
         const [fxRes, stRes] = await Promise.all([
-          fetchLeagueFixtures(cfg.websiteId, cfg.seasonId),
+          fetchLeagueFixtures(targetWebsiteId, targetSeasonId),
           cfg.hasStandings
-            ? fetchStandings(cfg.websiteId, cfg.seasonId).catch(() => [])
+            ? fetchStandings(targetWebsiteId, targetSeasonId).catch(() => [])
             : Promise.resolve([]),
         ]);
 
         setGames(fxRes.allGames);
+        setGamesContext({
+          websiteId: targetWebsiteId,
+          seasonId: fxRes.seasonId || targetSeasonId || '',
+        });
         setResolvedSeasonId(fxRes.seasonId);
         setStandings(stRes);
 
@@ -342,12 +361,18 @@ export function App() {
   );
 
   useEffect(() => {
-    loadLeagueData(leagueKey, !activeFixtureId);
+    if (!isMatchupScreen) loadLeagueData(
+      leagueKey,
+      !activeFixtureId,
+      activeSeasonOverride,
+      activeWebsiteOverride
+    );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [leagueKey]);
+  }, [leagueKey, activeSeasonOverride, activeWebsiteOverride, isMatchupScreen]);
 
   const effectiveWebsiteIdForBaseline = activeWebsiteOverride || league.websiteId;
   useEffect(() => {
+    if (isMatchupScreen) return;
     let active = true;
     const cached =
       readCachedBaselineSnapshot(effectiveWebsiteIdForBaseline, activeSeasonId) ||
@@ -367,7 +392,7 @@ export function App() {
     return () => {
       active = false;
     };
-  }, [league.key, effectiveWebsiteIdForBaseline, activeSeasonId]);
+  }, [league.key, effectiveWebsiteIdForBaseline, activeSeasonId, isMatchupScreen]);
 
   const loadFixture = useCallback(
     async (fixtureId: string, websiteId: string) => {
@@ -406,10 +431,10 @@ export function App() {
   );
 
   useEffect(() => {
-    if (!activeFixtureId) return;
+    if (isMatchupScreen || !activeFixtureId) return;
     const wid = activeWebsiteOverride || league.websiteId;
     loadFixture(activeFixtureId, wid);
-  }, [activeFixtureId, activeWebsiteOverride, league.websiteId, loadFixture]);
+  }, [activeFixtureId, activeWebsiteOverride, league.websiteId, loadFixture, isMatchupScreen]);
 
   const canonicalPath = useMemo(() => buildAppPath(currentRoute), [currentRoute]);
 
@@ -448,12 +473,12 @@ export function App() {
   }, [activeFixtureId, pbpCache, pbpLoading, activeWebsiteOverride, league.websiteId]);
 
   useEffect(() => {
-    if (matchTab !== 'pbp' && matchTab !== 'shotchart') return;
+    if (isMatchupScreen || (matchTab !== 'pbp' && matchTab !== 'shotchart')) return;
     ensurePbp();
-  }, [matchTab, ensurePbp]);
+  }, [matchTab, ensurePbp, isMatchupScreen]);
 
   useEffect(() => {
-    if (!activeFixtureId || matchTab !== 'teamstats') return;
+    if (isMatchupScreen || !activeFixtureId || matchTab !== 'teamstats') return;
     if (analysisCache[activeFixtureId]) return;
 
     const wid = activeWebsiteOverride || league.websiteId;
@@ -462,10 +487,10 @@ export function App() {
         setAnalysisCache((prev) => ({ ...prev, [activeFixtureId]: res }));
       })
       .catch(() => {});
-  }, [activeFixtureId, matchTab, analysisCache, activeWebsiteOverride, league.websiteId]);
+  }, [activeFixtureId, matchTab, analysisCache, activeWebsiteOverride, league.websiteId, isMatchupScreen]);
 
   useEffect(() => {
-    if (!detail || !activeFixtureId || !isGameLive(detail.fixture.status)) return;
+    if (isMatchupScreen || !detail || !activeFixtureId || !isGameLive(detail.fixture.status)) return;
     const wid = activeWebsiteOverride || league.websiteId;
     const timer = window.setInterval(() => {
       fetchFixtureDetail(wid, activeFixtureId, 'statistics')
@@ -478,7 +503,7 @@ export function App() {
       }
     }, 20000);
     return () => window.clearInterval(timer);
-  }, [detail, activeFixtureId, activeWebsiteOverride, league.websiteId, matchTab]);
+  }, [detail, activeFixtureId, activeWebsiteOverride, league.websiteId, matchTab, isMatchupScreen]);
 
   const handlePopBack = () => {
     if (historyDepthRef.current > 0) {
@@ -516,6 +541,28 @@ export function App() {
       },
       'push'
     );
+  };
+
+  const handleOpenMatchup = (fixtureId: string, teamId?: string) => {
+    const fixtureSeason = detail?.fixture.fixtureId === fixtureId
+      ? detail.seasonId || detail.fixture.seasonId || detail.banner?.season?.id
+      : undefined;
+    const scopedSeason = activeSeasonOverride || fixtureSeason || league.seasonId ||
+      (gamesContext.websiteId === (activeWebsiteOverride || league.websiteId) &&
+       games.some((g) => g.fixtureId === fixtureId) ? gamesContext.seasonId : null) || null;
+    commitRoute({
+      screen: 'matchup', fixtureId, entityId: teamId || null,
+      matchTab: 'gamecast', seasonOverride: scopedSeason,
+    }, 'push');
+  };
+
+  const handleCloseMatchup = () => {
+    if (historyDepthRef.current > 0) {
+      window.history.back();
+      return;
+    }
+    explicitMatchTabRef.current = true;
+    commitRoute({ screen: 'match', matchTab: 'gamecast', entityId: null }, 'replace');
   };
 
   const handleOpenTeam = (entityId: string) => {
@@ -642,11 +689,46 @@ export function App() {
           .catch(() => {});
       }
     } else {
-      loadLeagueData(leagueKey, false);
+      loadLeagueData(leagueKey, false, activeSeasonOverride, activeWebsiteOverride);
     }
   };
 
+  const scopedLeagueGames = useMemo(() => {
+    const targetWid = activeWebsiteOverride || league.websiteId;
+    if (gamesContext.websiteId !== targetWid) return [];
+    if (activeSeasonId && gamesContext.seasonId && gamesContext.seasonId !== activeSeasonId) {
+      return [];
+    }
+    return games;
+  }, [games, gamesContext, activeWebsiteOverride, league.websiteId, activeSeasonId]);
+
   const effectiveWebsiteId = activeWebsiteOverride || league.websiteId;
+
+  if (isMatchupScreen && activeFixtureId) {
+    return (
+      <div className="app-shell scouting-shell matchup-shell">
+        <MatchupScoutingView
+          key={`${effectiveWebsiteId}:${activeSeasonOverride || league.seasonId || ''}:${activeFixtureId}`}
+          websiteId={effectiveWebsiteId}
+          seasonId={activeSeasonOverride || league.seasonId}
+          leagueName={league.name}
+          leagueShortName={league.shortName}
+          fixtureId={activeFixtureId}
+          selectedTeamId={activeEntityId}
+          onSelectTeam={(entityId) => commitRoute({ entityId }, 'replace')}
+          onBack={handleCloseMatchup}
+          onOpenTeamScouting={(entityId, seasonId) => commitRoute({
+            screen: 'scouting', entityId, seasonOverride: seasonId, scoutingMode: 'hex', scoutingMetric: 'vsAvg',
+          }, 'push')}
+          onOpenEvidence={(fixtureId, seasonId) => {
+            explicitMatchTabRef.current = true;
+            commitRoute({ screen: 'match', fixtureId, seasonOverride: seasonId, matchTab: 'shotchart' }, 'push');
+          }}
+          onMetaChange={setMetaOverride}
+        />
+      </div>
+    );
+  }
 
   return (
     <div className={`app-shell ${screen === 'scouting' ? 'scouting-shell' : ''}`}>
@@ -717,6 +799,7 @@ export function App() {
           onSelectGame={handleSelectGame}
           onOpenPerson={handleOpenPerson}
           onOpenScouting={() => handleOpenScouting(activeEntityId)}
+          onOpenMatchup={(fixtureId) => handleOpenMatchup(fixtureId, activeEntityId)}
           onSwitchTeam={(nextId) => commitRoute({ entityId: nextId }, 'push')}
           onBack={handlePopBack}
         />
@@ -730,7 +813,8 @@ export function App() {
           seasonId={activeSeasonId}
           leagueShortName={league.shortName}
           standingRow={standingsByEntity[activeEntityId]}
-          leagueGames={games}
+          leagueGames={scopedLeagueGames}
+          leagueGamesSeasonId={gamesContext.seasonId || undefined}
           leagueTeams={leagueTeams}
           serverBaselineSnapshot={serverBaselineSnapshot}
           initialMode={scoutingMode}
@@ -757,7 +841,8 @@ export function App() {
           personId={activePersonId}
           seasonId={activeSeasonId}
           leagueShortName={league.shortName}
-          games={games}
+          games={scopedLeagueGames}
+          leagueGamesSeasonId={gamesContext.seasonId || undefined}
           serverBaselineSnapshot={serverBaselineSnapshot}
           initialTab={personTab}
           onTabChange={(nextTab) => commitRoute({ personTab: nextTab }, 'replace')}
@@ -838,6 +923,7 @@ export function App() {
                   standingsByEntity={standingsByEntity}
                   latestFinishedGameId={latestFinishedGameId}
                   onJumpToGame={handleSelectGame}
+                  onOpenMatchup={detail.fixture.fixtureId === activeFixtureId ? () => handleOpenMatchup(detail.fixture.fixtureId) : undefined}
                   onSwitchTab={(t) => {
                     explicitMatchTabRef.current = true;
                     commitRoute({ matchTab: t }, 'replace');

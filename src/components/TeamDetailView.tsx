@@ -21,6 +21,7 @@ import type {
   StandingRow,
 } from '../types';
 import { ShareButton } from './ShareButton';
+import { ScoutMatchupPill } from './MatchupScoutingView';
 import { TeamQuickStrip, TeamSelectPill } from './TeamSwitcher';
 
 interface TeamDetailViewProps {
@@ -35,6 +36,7 @@ interface TeamDetailViewProps {
   onSelectGame: (fixtureId: string) => void;
   onOpenPerson: (personId: string) => void;
   onOpenScouting: () => void;
+  onOpenMatchup?: (fixtureId: string) => void;
   onSwitchTeam?: (entityId: string) => void;
   onBack: () => void;
 }
@@ -51,6 +53,7 @@ export function TeamDetailView({
   onSelectGame,
   onOpenPerson,
   onOpenScouting,
+  onOpenMatchup,
   onSwitchTeam,
   onBack,
 }: TeamDetailViewProps) {
@@ -315,8 +318,8 @@ export function TeamDetailView({
                         ? fx.venue
                         : fx.venue?.name || '';
                     return (
+                      <div key={fx.fixtureId}>
                       <button
-                        key={fx.fixtureId}
                         type="button"
                         className="game-card"
                         style={{ background: 'var(--surface-elevated)' }}
@@ -356,6 +359,12 @@ export function TeamDetailView({
                           </span>
                         </div>
                       </button>
+                      {label === 'Next Up' && onOpenMatchup && (
+                        <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 6 }}>
+                          <ScoutMatchupPill onClick={() => onOpenMatchup(fx.fixtureId!)} />
+                        </div>
+                      )}
+                      </div>
                     );
                   })}
               </div>

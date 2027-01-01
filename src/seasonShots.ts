@@ -4,6 +4,7 @@ import {
   buildLeagueBaseline,
   buildLeagueBaselineFromSnapshot,
   DEFAULT_LEAGUE_BASELINE,
+  type BaselineSource,
   type LeagueBaseline,
   type LeagueBaselineSnapshot,
   type NormalizedShot,
@@ -12,8 +13,16 @@ import {
 const CACHE_PREFIX = 'ba_pbp_shots_v1:';
 const BASELINE_CACHE_PREFIX = 'ba_league_baseline_v1:';
 const BASELINE_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours in localStorage
+const MIN_COMPLETE_GAME_SHOTS = 20;
+const PROVISIONAL_SHOT_TTL_MS = 10 * 60 * 1000; // Retry empty/partial PBP after 10 minutes
 
-const memoryShotCache = new Map<string, NormalizedShot[]>();
+interface CachedShotsEntry {
+  shots: NormalizedShot[];
+  fetchedAt: number;
+  provisional: boolean;
+}
+
+const memoryShotCache = new Map<string, CachedShotsEntry>();
 const memoryBaselineCache = new Map<
   string,
   { snapshot: LeagueBaselineSnapshot; fetchedAt: number }
@@ -32,6 +41,8 @@ export function extractNormalizedShots(
     for (const ev of (period.events || []) as PlayByPlayEvent[]) {
       if (ev.eventType !== '2pt' && ev.eventType !== '3pt') continue;
       if (ev.x == null || ev.y == null || !ev.entityId) continue;
+      // Never treat omitted/null outcome as a miss
+      if (typeof ev.success !== 'boolean') continue;
 
       // Fold full-court x (0..100) into half-court (0..50) mapped onto 150x140 FIBA SVG
       const fold = ev.x > 50;
@@ -44,7 +55,7 @@ export function extractNormalizedShots(
         personId: ev.personId || '',
         name: ev.name || 'Player',
         bib: ev.bib,
-        made: ev.success === true,
+        made: ev.success,
         isThree: ev.eventType === '3pt',
         periodId: ev.periodId,
         clock: ev.clock,
@@ -58,16 +69,45 @@ export function extractNormalizedShots(
   return out;
 }
 
-function readCachedShots(fixtureId: string): NormalizedShot[] | null {
+function isShotCacheEntryFresh(entry: CachedShotsEntry): boolean {
+  if (!entry.provisional) return true;
+  return Date.now() - entry.fetchedAt < PROVISIONAL_SHOT_TTL_MS;
+}
+
+export function readCachedShots(fixtureId: string): NormalizedShot[] | null {
   const mem = memoryShotCache.get(fixtureId);
-  if (mem) return mem;
+  if (mem) {
+    if (isShotCacheEntryFresh(mem)) return mem.shots;
+    memoryShotCache.delete(fixtureId);
+  }
   try {
     const raw = localStorage.getItem(`${CACHE_PREFIX}${fixtureId}`);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as NormalizedShot[];
+    const parsed = JSON.parse(raw) as NormalizedShot[] | CachedShotsEntry;
     if (Array.isArray(parsed)) {
-      memoryShotCache.set(fixtureId, parsed);
-      return parsed;
+      // Legacy bare-array entry: never freeze empty/partial arrays permanently
+      if (parsed.length < MIN_COMPLETE_GAME_SHOTS) {
+        return null;
+      }
+      const entry: CachedShotsEntry = {
+        shots: parsed,
+        fetchedAt: Date.now(),
+        provisional: false,
+      };
+      memoryShotCache.set(fixtureId, entry);
+      return entry.shots;
+    }
+    if (parsed && Array.isArray(parsed.shots)) {
+      const entry: CachedShotsEntry = {
+        shots: parsed.shots,
+        fetchedAt: typeof parsed.fetchedAt === 'number' ? parsed.fetchedAt : 0,
+        provisional:
+          parsed.provisional === true ||
+          parsed.shots.length < MIN_COMPLETE_GAME_SHOTS,
+      };
+      if (!isShotCacheEntryFresh(entry)) return null;
+      memoryShotCache.set(fixtureId, entry);
+      return entry.shots;
     }
   } catch {
     // Ignore storage read errors
@@ -75,17 +115,43 @@ function readCachedShots(fixtureId: string): NormalizedShot[] | null {
   return null;
 }
 
-function writeCachedShots(fixtureId: string, shots: NormalizedShot[]): void {
-  memoryShotCache.set(fixtureId, shots);
+export function writeCachedShots(fixtureId: string, shots: NormalizedShot[]): void {
+  const entry: CachedShotsEntry = {
+    shots,
+    fetchedAt: Date.now(),
+    provisional: shots.length < MIN_COMPLETE_GAME_SHOTS,
+  };
+  memoryShotCache.set(fixtureId, entry);
   try {
-    localStorage.setItem(`${CACHE_PREFIX}${fixtureId}`, JSON.stringify(shots));
+    localStorage.setItem(`${CACHE_PREFIX}${fixtureId}`, JSON.stringify(entry));
   } catch {
     // Ignore quota exceeded
   }
 }
 
+export function clearMemoryShotCachesForTest(): void {
+  memoryShotCache.clear();
+  memoryBaselineCache.clear();
+  inflightBaselineFetches.clear();
+}
+
 function baselineCacheKey(websiteId: string, seasonId?: string): string {
   return `${websiteId}:${seasonId || 'current'}`;
+}
+
+export function isSnapshotMatching(
+  snapshot: LeagueBaselineSnapshot | null | undefined,
+  websiteId: string,
+  seasonId?: string
+): snapshot is LeagueBaselineSnapshot {
+  if (!snapshot || snapshot.version !== 1 || !snapshot.zones || snapshot.totalShots <= 0) {
+    return false;
+  }
+  if (snapshot.websiteId !== websiteId) return false;
+  if (seasonId && snapshot.seasonId && snapshot.seasonId !== seasonId) {
+    return false;
+  }
+  return true;
 }
 
 export function readCachedBaselineSnapshot(
@@ -94,7 +160,11 @@ export function readCachedBaselineSnapshot(
 ): LeagueBaselineSnapshot | null {
   const key = baselineCacheKey(websiteId, seasonId);
   const mem = memoryBaselineCache.get(key);
-  if (mem && Date.now() - mem.fetchedAt < BASELINE_TTL_MS) {
+  if (
+    mem &&
+    Date.now() - mem.fetchedAt < BASELINE_TTL_MS &&
+    isSnapshotMatching(mem.snapshot, websiteId, seasonId)
+  ) {
     return mem.snapshot;
   }
   try {
@@ -105,10 +175,10 @@ export function readCachedBaselineSnapshot(
       fetchedAt?: number;
     };
     if (
-      parsed?.snapshot?.version === 1 &&
-      parsed.snapshot.zones &&
+      parsed?.snapshot &&
       parsed.fetchedAt &&
-      Date.now() - parsed.fetchedAt < BASELINE_TTL_MS
+      Date.now() - parsed.fetchedAt < BASELINE_TTL_MS &&
+      isSnapshotMatching(parsed.snapshot, websiteId, seasonId)
     ) {
       memoryBaselineCache.set(key, {
         snapshot: parsed.snapshot,
@@ -148,7 +218,7 @@ function writeCachedBaselineSnapshot(
 /**
  * Fetches the pre-aggregated full-league shot baseline snapshot from /api/league-baseline
  * (Netlify Function + Blobs + Durable Edge Cache in production; Vite dev middleware locally).
- * Deduplicates concurrent callers and caches cleanly in memory + localStorage.
+ * Deduplicates concurrent callers, verifies (websiteId, seasonId) identity, and caches in memory + localStorage.
  */
 export async function fetchServerLeagueBaselineSnapshot(params: {
   leagueKey?: string;
@@ -160,7 +230,7 @@ export async function fetchServerLeagueBaselineSnapshot(params: {
   const cached =
     readCachedBaselineSnapshot(websiteId, seasonId) ||
     (seasonId ? readCachedBaselineSnapshot(websiteId, undefined) : null);
-  if (cached && (!seasonId || !cached.seasonId || cached.seasonId === seasonId)) {
+  if (isSnapshotMatching(cached, websiteId, seasonId)) {
     return cached;
   }
 
@@ -176,7 +246,7 @@ export async function fetchServerLeagueBaselineSnapshot(params: {
       if (seasonId) qs.set('season', seasonId);
 
       const controller = new AbortController();
-      const timer = window.setTimeout(() => controller.abort(), 14000);
+      const timer = setTimeout(() => controller.abort(), 14000);
       try {
         const res = await fetch(`/api/league-baseline?${qs.toString()}`, {
           signal: controller.signal,
@@ -186,13 +256,13 @@ export async function fetchServerLeagueBaselineSnapshot(params: {
         const ct = res.headers.get('content-type') || '';
         if (!ct.includes('application/json')) return null;
         const data = (await res.json()) as LeagueBaselineSnapshot;
-        if (data?.version !== 1 || !data.zones || data.totalShots <= 0) {
+        if (!isSnapshotMatching(data, websiteId, seasonId)) {
           return null;
         }
         writeCachedBaselineSnapshot(websiteId, seasonId, data);
         return data;
       } finally {
-        window.clearTimeout(timer);
+        clearTimeout(timer);
       }
     } catch {
       return null;
@@ -205,8 +275,62 @@ export async function fetchServerLeagueBaselineSnapshot(params: {
   return promise;
 }
 
+export function resolveBaselineWithFixtures(params: {
+  websiteId: string;
+  seasonId?: string;
+  serverSnapshot?: LeagueBaselineSnapshot | null;
+  shotsByFixture: Map<string, NormalizedShot[]>;
+  excludeEntityId?: string;
+}): LeagueBaseline {
+  const { websiteId, seasonId, serverSnapshot, shotsByFixture, excludeEntityId } =
+    params;
+
+  if (isSnapshotMatching(serverSnapshot, websiteId, seasonId)) {
+    const knownIds = new Set(serverSnapshot.processedFixtureIds || []);
+    const extraShots: NormalizedShot[] = [];
+    for (const [fid, list] of shotsByFixture.entries()) {
+      if (knownIds.has(fid)) continue;
+      for (const s of list) extraShots.push(s);
+    }
+    return buildLeagueBaselineFromSnapshot(serverSnapshot, {
+      excludeEntityId,
+      extraShots,
+    });
+  }
+
+  const allLocalShots: NormalizedShot[] = [];
+  let neutralLeagueGames = 0;
+  let totalGamesWithShots = 0;
+
+  for (const list of shotsByFixture.values()) {
+    if (!list.length) continue;
+    totalGamesWithShots += 1;
+    const involvesExcluded =
+      Boolean(excludeEntityId) && list.some((s) => s.entityId === excludeEntityId);
+    if (!involvesExcluded) neutralLeagueGames += 1;
+    for (const s of list) allLocalShots.push(s);
+  }
+
+  if (!allLocalShots.length) return DEFAULT_LEAGUE_BASELINE;
+
+  const sourceHint: BaselineSource =
+    neutralLeagueGames >= 8
+      ? 'league'
+      : excludeEntityId
+      ? 'opponents'
+      : totalGamesWithShots >= 10
+      ? 'league'
+      : 'opponents';
+
+  return buildLeagueBaseline(allLocalShots, {
+    excludeEntityId,
+    sourceHint,
+    gamesCount: totalGamesWithShots,
+  });
+}
+
 /**
- * Build the best available league shooting baseline by preferring the server-aggregated
+ * Build the best available league shooting baseline by preferring a verified server-aggregated
  * full-league snapshot (plus any newer locally cached games not yet in the snapshot)
  * and falling back cleanly to locally cached PBP shots when offline.
  */
@@ -219,49 +343,49 @@ export function getCachedLeagueBaseline(
     excludeEntityId?: string;
   }
 ): LeagueBaseline {
-  const snapshot =
+  const wid = options?.websiteId || '';
+  const candidateSnap =
     options?.serverSnapshot ??
-    (options?.websiteId
-      ? readCachedBaselineSnapshot(options.websiteId, options.seasonId) ||
-        readCachedBaselineSnapshot(options.websiteId, undefined)
+    (wid
+      ? readCachedBaselineSnapshot(wid, options?.seasonId) ||
+        readCachedBaselineSnapshot(wid, undefined)
       : null);
 
-  if (snapshot && snapshot.totalShots > 0) {
-    const knownIds = new Set(snapshot.processedFixtureIds || []);
-    const extraShots: NormalizedShot[] = [];
-    const seenExtra = new Set<string>();
+  const validSnap = wid
+    ? isSnapshotMatching(candidateSnap, wid, options?.seasonId)
+      ? candidateSnap
+      : null
+    : candidateSnap && candidateSnap.version === 1 && candidateSnap.totalShots > 0
+    ? candidateSnap
+    : null;
 
-    for (const fx of leagueGames) {
-      if (!fx?.fixtureId || knownIds.has(fx.fixtureId) || seenExtra.has(fx.fixtureId)) {
-        continue;
-      }
-      const cached = readCachedShots(fx.fixtureId);
-      if (cached && cached.length) {
-        seenExtra.add(fx.fixtureId);
-        for (const s of cached) extraShots.push(s);
-      }
+  const shotsByFixture = new Map<string, NormalizedShot[]>();
+  for (const fx of leagueGames) {
+    if (!fx?.fixtureId || shotsByFixture.has(fx.fixtureId)) continue;
+    const cached = readCachedShots(fx.fixtureId);
+    if (cached && cached.length) {
+      shotsByFixture.set(fx.fixtureId, cached);
     }
+  }
 
-    return buildLeagueBaselineFromSnapshot(snapshot, {
+  if (validSnap) {
+    const knownIds = new Set(validSnap.processedFixtureIds || []);
+    const extraShots: NormalizedShot[] = [];
+    for (const [fid, list] of shotsByFixture.entries()) {
+      if (knownIds.has(fid)) continue;
+      for (const s of list) extraShots.push(s);
+    }
+    return buildLeagueBaselineFromSnapshot(validSnap, {
       excludeEntityId: options?.excludeEntityId,
       extraShots,
     });
   }
 
-  const pooled: NormalizedShot[] = [];
-  const seenFixtures = new Set<string>();
-
-  for (const fx of leagueGames) {
-    if (!fx?.fixtureId || seenFixtures.has(fx.fixtureId)) continue;
-    const cached = readCachedShots(fx.fixtureId);
-    if (cached && cached.length) {
-      seenFixtures.add(fx.fixtureId);
-      for (const s of cached) pooled.push(s);
-    }
-  }
-
-  if (!pooled.length) return DEFAULT_LEAGUE_BASELINE;
-  return buildLeagueBaseline(pooled, {
+  return resolveBaselineWithFixtures({
+    websiteId: wid,
+    seasonId: options?.seasonId,
+    serverSnapshot: null,
+    shotsByFixture,
     excludeEntityId: options?.excludeEntityId,
   });
 }
@@ -269,17 +393,21 @@ export function getCachedLeagueBaseline(
 export interface SeasonShotsResult {
   shots: NormalizedShot[];
   trackedGames: number;
+  playerTrackedGames: number;
   totalGames: number;
   leagueBaseline: LeagueBaseline;
+  shotsByFixture: Map<string, NormalizedShot[]>;
 }
 
 export interface TeamSeasonShotsResult {
   shotsByPlayer: Record<string, NormalizedShot[]>;
+  playerTrackedGames: Record<string, number>;
   teamShots: NormalizedShot[];
   opponentShots: NormalizedShot[];
   trackedGames: number;
   totalGames: number;
   leagueBaseline: LeagueBaseline;
+  shotsByFixture: Map<string, NormalizedShot[]>;
 }
 
 export async function loadTeamSeasonShots(params: {
@@ -288,6 +416,7 @@ export async function loadTeamSeasonShots(params: {
   teamId?: string | null;
   seasonId?: string;
   leagueGames: FixtureSummary[];
+  leagueGamesSeasonId?: string;
   serverBaselineSnapshot?: LeagueBaselineSnapshot | null;
   onProgress?: (loaded: number, total: number) => void;
   signal?: { cancelled: boolean };
@@ -298,19 +427,33 @@ export async function loadTeamSeasonShots(params: {
     teamId,
     seasonId,
     leagueGames,
+    leagueGamesSeasonId,
     serverBaselineSnapshot,
     onProgress,
     signal,
   } = params;
 
-  // Start fetching the full-league baseline from /api/league-baseline in parallel with team games
-  const baselinePromise = serverBaselineSnapshot
-    ? Promise.resolve(serverBaselineSnapshot)
+  // Verify supplied server snapshot belongs to this exact (websiteId, seasonId) before trusting it
+  const validInitialSnap = isSnapshotMatching(
+    serverBaselineSnapshot,
+    websiteId,
+    seasonId
+  )
+    ? serverBaselineSnapshot
+    : null;
+
+  const baselinePromise = validInitialSnap
+    ? Promise.resolve(validInitialSnap)
     : fetchServerLeagueBaselineSnapshot({ leagueKey, websiteId, seasonId });
+
+  // Only trust caller's leagueGames if they match the requested seasonId
+  const leagueGamesMatchSeason =
+    !seasonId || !leagueGamesSeasonId || leagueGamesSeasonId === seasonId;
+  const scopedLeagueGames = leagueGamesMatchSeason ? leagueGames : [];
 
   let finishedFixtures: FixtureSummary[] = [];
   if (teamId) {
-    finishedFixtures = leagueGames.filter(
+    finishedFixtures = scopedLeagueGames.filter(
       (g) =>
         isGameFinished(g.status?.value) &&
         g.competitors.some((c) => c.entityId === teamId)
@@ -328,31 +471,35 @@ export async function loadTeamSeasonShots(params: {
   }
 
   const total = finishedFixtures.length;
+  const shotsByFixture = new Map<string, NormalizedShot[]>();
+
   if (total === 0) {
     const resolvedSnap = await baselinePromise;
     return {
       shotsByPlayer: {},
+      playerTrackedGames: {},
       teamShots: [],
       opponentShots: [],
       trackedGames: 0,
       totalGames: 0,
-      leagueBaseline: getCachedLeagueBaseline(leagueGames, {
+      leagueBaseline: getCachedLeagueBaseline(scopedLeagueGames, {
         websiteId,
         seasonId,
         serverSnapshot: resolvedSnap,
         excludeEntityId: teamId || undefined,
       }),
+      shotsByFixture,
     };
   }
 
   const shotsByPlayer: Record<string, NormalizedShot[]> = {};
+  const playerFixtureSets: Record<string, Set<string>> = {};
   const teamShots: NormalizedShot[] = [];
   const opponentShots: NormalizedShot[] = [];
-  const shotsByFixture = new Map<string, NormalizedShot[]>();
   let trackedGames = 0;
   let completed = 0;
 
-  const collectShots = (shots: NormalizedShot[]) => {
+  const collectShots = (fixtureId: string, shots: NormalizedShot[]) => {
     for (const s of shots) {
       if (teamId && s.entityId !== teamId) {
         opponentShots.push(s);
@@ -362,12 +509,14 @@ export async function loadTeamSeasonShots(params: {
       if (s.personId) {
         if (!shotsByPlayer[s.personId]) shotsByPlayer[s.personId] = [];
         shotsByPlayer[s.personId].push(s);
+        if (!playerFixtureSets[s.personId]) playerFixtureSets[s.personId] = new Set();
+        playerFixtureSets[s.personId].add(fixtureId);
       }
     }
   };
 
-  // Pool any already-cached league games first (zero network cost) for fallback/delta merging
-  for (const fx of leagueGames) {
+  // Pool any already-cached games from the matching season for fallback/delta merging
+  for (const fx of scopedLeagueGames) {
     if (!fx?.fixtureId || shotsByFixture.has(fx.fixtureId)) continue;
     const cached = readCachedShots(fx.fixtureId);
     if (cached && cached.length > 0) {
@@ -378,20 +527,20 @@ export async function loadTeamSeasonShots(params: {
   const missingIds: string[] = [];
   for (const fx of finishedFixtures) {
     const cached = readCachedShots(fx.fixtureId);
-    if (cached) {
+    if (cached !== null) {
       completed += 1;
       if (cached.length > 0) trackedGames += 1;
       if (!shotsByFixture.has(fx.fixtureId)) {
         shotsByFixture.set(fx.fixtureId, cached);
       }
-      collectShots(cached);
+      collectShots(fx.fixtureId, cached);
     } else {
       missingIds.push(fx.fixtureId);
     }
   }
   onProgress?.(completed, total);
 
-  // Fetch missing games in batches of 4
+  // Fetch missing (or expired provisional) games in batches of 4
   const BATCH_SIZE = 4;
   for (let i = 0; i < missingIds.length; i += BATCH_SIZE) {
     if (signal?.cancelled) break;
@@ -404,7 +553,7 @@ export async function loadTeamSeasonShots(params: {
           writeCachedShots(fid, shots);
           if (shots.length > 0) trackedGames += 1;
           shotsByFixture.set(fid, shots);
-          collectShots(shots);
+          collectShots(fid, shots);
         } catch {
           // Skip transient game fetch failure without caching empty
         } finally {
@@ -416,35 +565,28 @@ export async function loadTeamSeasonShots(params: {
   }
 
   const resolvedSnap = await baselinePromise;
-  let leagueBaseline: LeagueBaseline;
-  if (resolvedSnap && resolvedSnap.totalShots > 0) {
-    const knownIds = new Set(resolvedSnap.processedFixtureIds || []);
-    const extraShots: NormalizedShot[] = [];
-    for (const [fid, list] of shotsByFixture.entries()) {
-      if (knownIds.has(fid)) continue;
-      for (const s of list) extraShots.push(s);
-    }
-    leagueBaseline = buildLeagueBaselineFromSnapshot(resolvedSnap, {
-      excludeEntityId: teamId || undefined,
-      extraShots,
-    });
-  } else {
-    const allLocalShots: NormalizedShot[] = [];
-    for (const list of shotsByFixture.values()) {
-      for (const s of list) allLocalShots.push(s);
-    }
-    leagueBaseline = buildLeagueBaseline(allLocalShots, {
-      excludeEntityId: teamId || undefined,
-    });
+  const leagueBaseline = resolveBaselineWithFixtures({
+    websiteId,
+    seasonId,
+    serverSnapshot: resolvedSnap,
+    shotsByFixture,
+    excludeEntityId: teamId || undefined,
+  });
+
+  const playerTrackedGames: Record<string, number> = {};
+  for (const [pid, fset] of Object.entries(playerFixtureSets)) {
+    playerTrackedGames[pid] = fset.size;
   }
 
   return {
     shotsByPlayer,
+    playerTrackedGames,
     teamShots,
     opponentShots,
     trackedGames,
     totalGames: total,
     leagueBaseline,
+    shotsByFixture,
   };
 }
 
@@ -455,6 +597,7 @@ export async function loadPlayerSeasonShots(params: {
   teamId?: string | null;
   seasonId?: string;
   leagueGames: FixtureSummary[];
+  leagueGamesSeasonId?: string;
   serverBaselineSnapshot?: LeagueBaselineSnapshot | null;
   onProgress?: (loaded: number, total: number) => void;
   signal?: { cancelled: boolean };
@@ -463,7 +606,9 @@ export async function loadPlayerSeasonShots(params: {
   return {
     shots: res.shotsByPlayer[params.personId] || [],
     trackedGames: res.trackedGames,
+    playerTrackedGames: res.playerTrackedGames[params.personId] || 0,
     totalGames: res.totalGames,
     leagueBaseline: res.leagueBaseline,
+    shotsByFixture: res.shotsByFixture,
   };
 }

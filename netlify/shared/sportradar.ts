@@ -202,10 +202,13 @@ export async function parseEdgeUrl(url: URL): Promise<ParsedEdgeRoute> {
     };
   }
   if ((section === 'game' || section === 'match') && arg1) {
-    const validTabs = new Set(['gamecast', 'boxscore', 'pbp', 'teamstats', 'shotchart']);
+    const validTabs = new Set(['gamecast', 'boxscore', 'pbp', 'teamstats', 'shotchart', 'matchup']);
     const candidate = validTabs.has(arg2) ? arg2 : (qs.get('tab') || '').toLowerCase();
     const tab = validTabs.has(candidate) ? candidate : 'boxscore';
     const suffix = tab !== 'boxscore' ? `/${tab}` : '';
+    const matchParams = new URLSearchParams(extraParams);
+    if (tab === 'matchup' && qs.get('team')) matchParams.set('team', qs.get('team')!);
+    const matchQs = matchParams.toString() ? `?${matchParams.toString()}` : '';
     return {
       kind: 'match',
       league,
@@ -213,7 +216,7 @@ export async function parseEdgeUrl(url: URL): Promise<ParsedEdgeRoute> {
       seasonId,
       fixtureId: arg1,
       tab,
-      canonicalPath: `/${league.slug}/game/${arg1}${suffix}${extraQs}`,
+      canonicalPath: `/${league.slug}/game/${arg1}${suffix}${matchQs}`,
     };
   }
   if (section === 'team' && arg1) {

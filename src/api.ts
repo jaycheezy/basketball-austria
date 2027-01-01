@@ -92,8 +92,8 @@ export function encodeWidgetState(payload: Record<string, string>): string {
   return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-async function fetchEmbedJson<T>(url: string): Promise<T> {
-  const res = await fetch(url);
+async function fetchEmbedJson<T>(url: string, signal?: AbortSignal): Promise<T> {
+  const res = await fetch(url, signal ? { signal } : undefined);
   if (!res.ok) {
     throw new Error(`API returned HTTP ${res.status}`);
   }
@@ -109,12 +109,14 @@ export interface LeagueFixturesResult {
   upcoming: FixtureSummary[];
   results: FixtureSummary[];
   allGames: FixtureSummary[];
+  reportedSeasonId?: string;
 }
 
 export async function fetchLeagueFixtures(
   websiteId: string,
   seasonId?: string,
-  locale = 'de-AT'
+  locale = 'de-AT',
+  options?: { strictSeason?: boolean; signal?: AbortSignal }
 ): Promise<LeagueFixturesResult> {
   const qs = new URLSearchParams({ locale });
   if (seasonId) qs.set('seasonId', seasonId);
@@ -122,9 +124,14 @@ export async function fetchLeagueFixtures(
   const upcomingData = await fetchEmbedJson<{
     seasonId?: string;
     fixtures?: FixtureSummary[];
-  }>(`${API_BASE}/${websiteId}/fixtures?${qs.toString()}`);
+  }>(`${API_BASE}/${websiteId}/fixtures?${qs.toString()}`, options?.signal);
 
+  if (options?.strictSeason && seasonId && upcomingData.seasonId && seasonId !== upcomingData.seasonId) {
+    throw new Error('The schedule response did not match the requested season.');
+  }
   const resolvedSeasonId = seasonId || upcomingData.seasonId || '';
+  if (options?.strictSeason && !resolvedSeasonId) throw new Error('The schedule season could not be verified.');
+  if (options?.strictSeason && !Array.isArray(upcomingData.fixtures)) throw new Error('The season schedule was unavailable.');
   const upcoming = upcomingData.fixtures || [];
 
   let results: FixtureSummary[] = [];
@@ -136,11 +143,16 @@ export async function fetchLeagueFixtures(
     });
     const resQs = new URLSearchParams({ locale, state });
     try {
-      const resultsData = await fetchEmbedJson<{ fixtures?: FixtureSummary[] }>(
-        `${API_BASE}/${websiteId}/fixtures?${resQs.toString()}`
+      const resultsData = await fetchEmbedJson<{ seasonId?: string; fixtures?: FixtureSummary[] }>(
+        `${API_BASE}/${websiteId}/fixtures?${resQs.toString()}`, options?.signal
       );
+      if (options?.strictSeason && resultsData.seasonId && resultsData.seasonId !== resolvedSeasonId) {
+        throw new Error('The results response did not match the requested season.');
+      }
+      if (options?.strictSeason && !Array.isArray(resultsData.fixtures)) throw new Error('The season results were unavailable.');
       results = resultsData.fixtures || [];
-    } catch {
+    } catch (error) {
+      if (options?.strictSeason) throw error;
       results = [];
     }
   }
@@ -161,6 +173,7 @@ export async function fetchLeagueFixtures(
     upcoming,
     results,
     allGames,
+    reportedSeasonId: upcomingData.seasonId,
   };
 }
 
@@ -168,7 +181,8 @@ export async function fetchFixtureDetail(
   websiteId: string,
   fixtureId: string,
   sub: 'statistics' | 'pbp' | 'analysis' | 'leaders' = 'statistics',
-  locale = 'de-AT'
+  locale = 'de-AT',
+  signal?: AbortSignal
 ): Promise<FixtureDetailData> {
   const qs = new URLSearchParams({
     locale,
@@ -176,7 +190,7 @@ export async function fetchFixtureDetail(
     sub,
   });
   return fetchEmbedJson<FixtureDetailData>(
-    `${API_BASE}/${websiteId}/fixture_detail?${qs.toString()}`
+    `${API_BASE}/${websiteId}/fixture_detail?${qs.toString()}`, signal
   );
 }
 
@@ -344,7 +358,16 @@ export function formatShortPlayerName(fullName: string): string {
 }
 
 export function isGameFinished(status?: GameStatus): boolean {
-  return status === 'CONFIRMED' || status === 'FINISHED';
+  if (!status) return false;
+  const norm = String(status).trim().toUpperCase();
+  return (
+    norm === 'CONFIRMED' ||
+    norm === 'FINISHED' ||
+    norm === 'ENDED' ||
+    norm === 'FINAL' ||
+    norm === 'COMPLETE' ||
+    norm === 'CLOSED'
+  );
 }
 
 export function isGameLive(status?: GameStatus): boolean {

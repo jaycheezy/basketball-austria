@@ -192,6 +192,12 @@ export function parseAppRoute(pathname: string, search: string): AppRouteState {
       return { ...base, leagueKey, screen: 'leaders' };
     }
     if ((section === 'game' || section === 'match') && arg1) {
+      if (arg2 === 'matchup') {
+        return {
+          ...base, leagueKey, screen: 'matchup', fixtureId: arg1,
+          entityId: qs.get('team'), matchTab: 'gamecast',
+        };
+      }
       const tab = normalizeMatchTab(arg2) || normalizeMatchTab(qs.get('tab')) || 'boxscore';
       return {
         ...base,
@@ -286,6 +292,9 @@ export function buildAppPath(route: AppRouteState): string {
     path = tabSlug
       ? `${prefix}/player/${encodeURIComponent(route.personId)}/${tabSlug}`
       : `${prefix}/player/${encodeURIComponent(route.personId)}`;
+  } else if (route.screen === 'matchup' && route.fixtureId) {
+    path = `${prefix}/game/${encodeURIComponent(route.fixtureId)}/matchup`;
+    if (route.entityId) params.set('team', route.entityId);
   } else if (route.screen === 'match' && route.fixtureId) {
     path =
       route.matchTab !== 'boxscore'

@@ -68,17 +68,17 @@ export function ShotChartView({
     return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
   }, [allShots, teamFilter, home, away]);
 
-  const filteredShots = useMemo(() => {
+  // Keep all attempts (including misses) so FG%, PPS, heatmaps, and scouting insights always use the true denominator.
+  // `outcomeFilter === 'made'` only hides missed markers visually in Dots mode.
+  const attemptShots = useMemo(() => {
     return allShots.filter((s) => {
       if (teamFilter === 'home' && home && s.entityId !== home.entityId) return false;
       if (teamFilter === 'away' && away && s.entityId !== away.entityId) return false;
-      if (outcomeFilter === 'made' && !s.made) return false;
-      if (outcomeFilter === 'missed' && s.made) return false;
       if (periodFilter !== 'all' && s.periodId !== periodFilter) return false;
       if (playerFilter !== 'all' && s.personId !== playerFilter) return false;
       return true;
     });
-  }, [allShots, teamFilter, outcomeFilter, periodFilter, playerFilter, home, away]);
+  }, [allShots, teamFilter, periodFilter, playerFilter, home, away]);
 
   const activeSubjectName = useMemo(() => {
     if (playerFilter !== 'all') {
@@ -147,6 +147,7 @@ export function ShotChartView({
         <button
           type="button"
           className={`pill-btn ${outcomeFilter === 'made' ? 'active' : ''}`}
+          title="Hide missed dot markers (rates still use all attempts)"
           onClick={() =>
             setOutcomeFilter((prev) => (prev === 'made' ? 'all' : 'made'))
           }
@@ -194,7 +195,7 @@ export function ShotChartView({
 
       <div className="card" style={{ padding: 10 }}>
         <CourtShotPlot
-          shots={filteredShots}
+          shots={attemptShots}
           homeEntityId={home?.entityId}
           awayEntityId={away?.entityId}
           homeColor={homeColor}
@@ -206,6 +207,7 @@ export function ShotChartView({
           leagueLabel={leagueShortName}
           subjectName={activeSubjectName}
           showInsights={teamFilter !== 'all' || playerFilter !== 'all'}
+          madeOnlyMarkers={outcomeFilter === 'made'}
         />
       </div>
     </div>

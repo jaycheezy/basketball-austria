@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, ChevronRight } from 'lucide-react';
 import {
   fetchPersonDetail,
@@ -10,8 +10,15 @@ import {
 } from '../api';
 import type { ViewMetaOverride } from '../metadata';
 import type { PersonTab } from '../routing';
-import { loadPlayerSeasonShots, type SeasonShotsResult } from '../seasonShots';
-import type { LeagueBaselineSnapshot } from '../shotZones';
+import {
+  loadPlayerSeasonShots,
+  resolveBaselineWithFixtures,
+  type SeasonShotsResult,
+} from '../seasonShots';
+import {
+  formatBaselineComparatorLabel,
+  type LeagueBaselineSnapshot,
+} from '../shotZones';
 import type { FixtureSummary, PersonDetailData, StatHeader } from '../types';
 import { CourtShotPlot } from './CourtShotPlot';
 import { ShareButton } from './ShareButton';
@@ -24,6 +31,7 @@ interface PersonDetailViewProps {
   seasonId?: string;
   leagueShortName?: string;
   games: FixtureSummary[];
+  leagueGamesSeasonId?: string;
   serverBaselineSnapshot?: LeagueBaselineSnapshot | null;
   initialTab?: PersonTab;
   onTabChange?: (tab: PersonTab) => void;
@@ -51,6 +59,7 @@ export function PersonDetailView({
   seasonId,
   leagueShortName,
   games,
+  leagueGamesSeasonId,
   serverBaselineSnapshot,
   initialTab = 'log',
   onTabChange,
@@ -88,15 +97,22 @@ export function PersonDetailView({
   };
 
   useEffect(() => {
-    if (tab !== 'log' && tab !== 'statistics') return;
-    if (cache[tab]) return;
+    // Always load player identity ('log') if landing directly on the shotchart tab
+    const targetSub: 'log' | 'statistics' | null =
+      tab === 'log' || tab === 'statistics'
+        ? tab
+        : !cache.log && !cache.statistics
+        ? 'log'
+        : null;
+    if (!targetSub) return;
+    if (cache[targetSub]) return;
     let active = true;
     setLoading(true);
     setError(null);
-    fetchPersonDetail(websiteId, personId, seasonId, tab)
+    fetchPersonDetail(websiteId, personId, seasonId, targetSub)
       .then((data) => {
         if (!active) return;
-        setCache((prev) => ({ ...prev, [tab]: data }));
+        setCache((prev) => ({ ...prev, [targetSub]: data }));
       })
       .catch((err) => {
         if (!active) return;
@@ -160,6 +176,7 @@ export function PersonDetailView({
       teamId: person.teamId,
       seasonId,
       leagueGames: games,
+      leagueGamesSeasonId,
       serverBaselineSnapshot,
       onProgress: (done, total) => {
         if (!signal.cancelled) setShotsProgress({ done, total });
@@ -175,7 +192,19 @@ export function PersonDetailView({
     return () => {
       signal.cancelled = true;
     };
-  }, [tab, seasonShots, person, websiteId, personId, seasonId, games]);
+  }, [tab, seasonShots, person, leagueKey, websiteId, personId, seasonId, games, leagueGamesSeasonId]);
+
+  const effectiveBaseline = useMemo(() => {
+    if (!seasonShots) return null;
+    if (!serverBaselineSnapshot) return seasonShots.leagueBaseline;
+    return resolveBaselineWithFixtures({
+      websiteId,
+      seasonId,
+      serverSnapshot: serverBaselineSnapshot,
+      shotsByFixture: seasonShots.shotsByFixture,
+      excludeEntityId: person?.teamId || undefined,
+    });
+  }, [seasonShots, serverBaselineSnapshot, websiteId, seasonId, person?.teamId]);
 
   const log = cache.log?.log;
   const stats = cache.statistics?.statistics;
@@ -423,13 +452,16 @@ export function PersonDetailView({
       {/* Season Shot Heatzone Tab */}
       {tab === 'shotchart' && (
         <div className="section-stack">
-          {shotsLoading && !seasonShots ? (
+          {((!person && !error) || (shotsLoading && !seasonShots)) ? (
             <div className="card">
               <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 8 }}>
-                Aggregating season shots…{' '}
-                {shotsProgress.total > 0
-                  ? `(${shotsProgress.done}/${shotsProgress.total} games)`
-                  : ''}
+                {!person
+                  ? 'Loading player profile…'
+                  : `Aggregating season shots… ${
+                      shotsProgress.total > 0
+                        ? `(${shotsProgress.done}/${shotsProgress.total} games)`
+                        : ''
+                    }`}
               </div>
               <div
                 style={{
@@ -455,7 +487,7 @@ export function PersonDetailView({
               </div>
               <div className="skeleton" style={{ height: 280 }} />
             </div>
-          ) : seasonShots && seasonShots.shots.length > 0 ? (
+          ) : !person && error ? null : seasonShots && seasonShots.shots.length > 0 && effectiveBaseline ? (
             <>
               <div className="card" style={{ padding: 12 }}>
                 <div
@@ -485,10 +517,7 @@ export function PersonDetailView({
                         marginTop: 2,
                       }}
                     >
-                      Season · vs {leagueShortName || 'League'} Avg
-                      {seasonShots.leagueBaseline.isEmpirical
-                        ? ` (${seasonShots.leagueBaseline.sampleShots.toLocaleString()} shots)`
-                        : ''}
+                      Season · {formatBaselineComparatorLabel(effectiveBaseline, leagueShortName)}
                     </div>
                   </div>
                   <span
@@ -500,7 +529,13 @@ export function PersonDetailView({
                       marginTop: 2,
                     }}
                   >
-                    {seasonShots.shots.length} FGA · {seasonShots.trackedGames}G
+                    {seasonShots.shots.length} FGA ·{' '}
+                    {seasonShots.playerTrackedGames > 0
+                      ? `${seasonShots.playerTrackedGames}G`
+                      : `${seasonShots.trackedGames} team G`}
+                    {seasonShots.totalGames > seasonShots.trackedGames
+                      ? ` (${seasonShots.trackedGames}/${seasonShots.totalGames} tracked)`
+                      : ''}
                   </span>
                 </div>
 
@@ -511,7 +546,7 @@ export function PersonDetailView({
                   showTeamLegend={false}
                   defaultMode="hex"
                   defaultMetric="vsAvg"
-                  leagueBaseline={seasonShots.leagueBaseline}
+                  leagueBaseline={effectiveBaseline}
                   leagueLabel={leagueShortName}
                   subjectName={person?.name}
                   showEfficiencyAnalytics={true}
@@ -520,7 +555,7 @@ export function PersonDetailView({
 
               <ZoneBreakdownCard
                 shots={seasonShots.shots}
-                leagueBaseline={seasonShots.leagueBaseline}
+                leagueBaseline={effectiveBaseline}
                 accentColor={teamColor}
               />
             </>

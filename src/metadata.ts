@@ -45,14 +45,15 @@ const PERSON_TAB_LABEL: Record<PersonTab, string> = {
 
 export function buildOgImagePath(route: AppRouteState): string {
   const params = new URLSearchParams();
-  params.set('type', route.screen);
+  params.set('type', route.screen === 'matchup' ? 'match' : route.screen);
   params.set('league', route.leagueKey);
   if (route.websiteOverride) params.set('wid', route.websiteOverride);
   if (route.seasonOverride) params.set('season', route.seasonOverride);
 
-  if (route.screen === 'match' && route.fixtureId) {
+  if ((route.screen === 'match' || route.screen === 'matchup') && route.fixtureId) {
     params.set('fixtureId', route.fixtureId);
-    if (route.matchTab !== 'boxscore') params.set('tab', route.matchTab);
+    if (route.screen === 'matchup') params.set('tab', 'matchup');
+    else if (route.matchTab !== 'boxscore') params.set('tab', route.matchTab);
   } else if ((route.screen === 'team' || route.screen === 'scouting') && route.entityId) {
     params.set('entityId', route.entityId);
     if (route.screen === 'team' && route.teamTab !== 'summary') {
@@ -126,6 +127,17 @@ export function buildPageMetadata(args: {
       ogImageUrl,
       ogType: 'website',
       themeColor: defaultTheme,
+    };
+  }
+
+  if (route.screen === 'matchup' && route.fixtureId) {
+    const label = override?.entityName || league.shortName;
+    return {
+      title: `Matchup Scouting · ${label}`,
+      description: override?.description || `Pre-game matchup scouting using prior games in ${league.name}.`,
+      shareTitle: `${label} — Matchup Scouting`,
+      shareText: 'Pre-game scouting: personnel, shot tendencies and areas to review.',
+      canonicalUrl, ogImageUrl, ogType: 'article', themeColor: defaultTheme,
     };
   }
 

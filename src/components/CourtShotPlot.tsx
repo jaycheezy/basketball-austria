@@ -13,6 +13,7 @@ import {
   computeShotEfficiencySummary,
   DEFAULT_LEAGUE_BASELINE,
   divergingThermalRgb,
+  formatBaselineShortName,
   formatSignedNumber,
   formatSignedPct,
   getHexFillColor,
@@ -46,6 +47,7 @@ interface CourtShotPlotProps {
   showInsights?: boolean;
   hideControls?: boolean;
   hideSummaryTiles?: boolean;
+  madeOnlyMarkers?: boolean;
   splitDesktop?: boolean;
   rightFooter?: ReactNode;
 }
@@ -97,6 +99,7 @@ export function CourtShotPlot({
   showInsights = false,
   hideControls = false,
   hideSummaryTiles = false,
+  madeOnlyMarkers = false,
   splitDesktop = false,
   rightFooter,
 }: CourtShotPlotProps) {
@@ -110,7 +113,12 @@ export function CourtShotPlot({
     useState<MetricExplainKey | null>(null);
   const heatCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
-  const selectedShot = shots.find((s) => s.eventId === selectedShotId) || null;
+  const visibleDotShots = useMemo(
+    () => (madeOnlyMarkers ? shots.filter((s) => s.made) : shots),
+    [madeOnlyMarkers, shots]
+  );
+  const selectedShot =
+    visibleDotShots.find((s) => s.eventId === selectedShotId) || null;
   const zoneStats = useMemo(
     () => aggregateZones(shots, leagueBaseline),
     [shots, leagueBaseline]
@@ -322,13 +330,27 @@ export function CourtShotPlot({
   ];
 
   const showCallouts = mode === 'hex' && !compact && !selectedHexId && callouts.length > 0;
-  const leagueTag = leagueLabel ? leagueLabel.toUpperCase() : 'LEAGUE';
+  const compShort = formatBaselineShortName(leagueBaseline, leagueLabel);
+  const compHeaderTag =
+    leagueBaseline.source === 'prior' || !leagueBaseline.isEmpirical
+      ? 'FIBA BASELINE'
+      : leagueBaseline.source === 'opponents'
+      ? 'OPPONENTS'
+      : leagueLabel
+      ? leagueLabel.toUpperCase()
+      : 'LEAGUE';
+  const compLegendTag =
+    leagueBaseline.source === 'prior' || !leagueBaseline.isEmpirical
+      ? 'FIBA Baseline'
+      : leagueBaseline.source === 'opponents'
+      ? 'Opp Avg'
+      : `${leagueLabel || 'League'} Avg`;
 
   const metricExplainCopy: Record<MetricExplainKey, string> = {
-    efg: `Effective FG% weights 3-pointers 1.5× (${leagueTag} avg: ${leagueBaseline.overallEfgPct.toFixed(1)}%).`,
-    pps: `Points Per Shot across all ${attCount} field-goal attempts (${leagueTag} avg: ${leagueBaseline.overallPps.toFixed(2)}).`,
-    xpps: `Expected PPS an average ${leagueLabel || 'league'} shooter scores from these exact court zones (shot quality).`,
-    vsexp: `Total field-goal points added or lost vs. expected from the same shot locations (shot making).`,
+    efg: `Effective FG% weights 3-pointers 1.5× (${compShort}: ${leagueBaseline.overallEfgPct.toFixed(1)}%).`,
+    pps: `Points per field-goal attempt across all ${attCount} FGA (${compShort}: ${leagueBaseline.overallPps.toFixed(2)}).`,
+    xpps: `Expected points per FGA from these exact court zones using ${compShort} (shot quality).`,
+    vsexp: `Total field-goal points added or lost vs. expected from these shot locations (${compShort}).`,
   };
 
   // Shot diet bar calculations
@@ -915,9 +937,9 @@ export function CourtShotPlot({
                 );
               })}
 
-            {/* Individual Shot Markers */}
+            {/* Individual Shot Markers (madeOnlyMarkers hides miss dots; rates keep full attempts) */}
             {mode === 'dots' &&
-              shots.map((s) => {
+              visibleDotShots.map((s) => {
                 const color =
                   !homeEntityId || s.entityId === homeEntityId
                     ? homeColor
@@ -1228,7 +1250,11 @@ export function CourtShotPlot({
                 ) : (
                   <span>Tap a shot for details</span>
                 )}
-                <span>● Made · × Missed</span>
+                <span>
+                  {madeOnlyMarkers
+                    ? `● Made markers only (${madeCount}/${attCount} FG)`
+                    : '● Made · × Missed'}
+                </span>
               </>
             ) : (
               <>
@@ -1453,7 +1479,7 @@ export function CourtShotPlot({
                 color: 'var(--text-secondary)',
               }}
             >
-              <span>SHOT DIET vs {leagueTag}</span>
+              <span>SHOT DIET vs {compHeaderTag}</span>
               <span
                 style={{
                   display: 'inline-flex',
@@ -1472,7 +1498,7 @@ export function CourtShotPlot({
                     display: 'inline-block',
                   }}
                 />
-                <span>{leagueLabel || 'League'} Avg</span>
+                <span>{compLegendTag}</span>
               </span>
             </div>
 

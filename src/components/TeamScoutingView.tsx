@@ -1,8 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
-  ChevronDown,
-  ChevronUp,
   Flame,
   Maximize2,
   Sparkles,
@@ -16,7 +14,11 @@ import {
   normalizeTeamGlowColor,
   toSortableStatValue,
 } from '../api';
-import { loadTeamSeasonShots, type TeamSeasonShotsResult } from '../seasonShots';
+import {
+  loadTeamSeasonShots,
+  resolveBaselineWithFixtures,
+  type TeamSeasonShotsResult,
+} from '../seasonShots';
 import {
   generateCompactPlayerNote,
   generateTeamShotInsights,
@@ -26,6 +28,8 @@ import {
 import {
   aggregateZones,
   computeShotEfficiencySummary,
+  DEFAULT_LEAGUE_BASELINE,
+  formatBaselineComparatorLabel,
   formatSignedNumber,
   type LeagueBaselineSnapshot,
   type NormalizedShot,
@@ -53,6 +57,7 @@ interface TeamScoutingViewProps {
   leagueShortName?: string;
   standingRow?: StandingRow;
   leagueGames: FixtureSummary[];
+  leagueGamesSeasonId?: string;
   leagueTeams?: LeagueTeamOption[];
   serverBaselineSnapshot?: LeagueBaselineSnapshot | null;
   initialMode?: ShotPlotMode;
@@ -68,11 +73,13 @@ interface ScoutingPlayerEntry {
   id: string;
   name: string;
   imageURL?: string | null;
-  ppgValue: number | null;
-  ppgLabel: string;
+  officialPpg: number | null;
+  statLabel: string;
+  statUnit: 'PPG' | 'FG PTS';
   isTop5: boolean;
   roster?: EntityRosterPlayer;
   shots: NormalizedShot[];
+  playerTrackedGames: number;
 }
 
 type VolumeFilterPreset = 'top5' | '10' | '20' | '35' | 'all';
@@ -102,6 +109,7 @@ export function TeamScoutingView({
   leagueShortName,
   standingRow,
   leagueGames,
+  leagueGamesSeasonId,
   leagueTeams = [],
   serverBaselineSnapshot,
   initialMode = 'hex',
@@ -134,8 +142,6 @@ export function TeamScoutingView({
       ? window.matchMedia('(min-width: 1040px)').matches
       : false
   );
-  const [showTeamCourt, setShowTeamCourt] = useState(false);
-  const effectiveShowTeamCourt = isDesktop || showTeamCourt;
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -197,6 +203,7 @@ export function TeamScoutingView({
       teamId: entityId,
       seasonId,
       leagueGames,
+      leagueGamesSeasonId,
       serverBaselineSnapshot,
       onProgress: (done, total) => {
         if (!signal.cancelled) setProgress({ done, total });
@@ -214,7 +221,7 @@ export function TeamScoutingView({
     return () => {
       signal.cancelled = true;
     };
-  }, [leagueKey, websiteId, entityId, seasonId, leagueGames]);
+  }, [leagueKey, websiteId, entityId, seasonId, leagueGames, leagueGamesSeasonId]);
 
   // Auto-calibrate default volume threshold for early-season teams with fewer tracked games
   useEffect(() => {
@@ -242,7 +249,8 @@ export function TeamScoutingView({
     return map;
   }, [rosterData]);
 
-  // Merge Top 5 featured leaders, full season statistics rows, and all tracked shot shooters
+  // Merge Top 5 featured leaders, full season statistics rows, and all tracked shot shooters.
+  // Keep official PPG strictly separate from fallback charted FG points.
   const allTeamPlayers = useMemo<ScoutingPlayerEntry[]>(() => {
     const byId = new Map<
       string,
@@ -250,13 +258,14 @@ export function TeamScoutingView({
         id: string;
         name: string;
         imageURL?: string | null;
-        ppgValue: number | null;
-        ppgLabel: string;
+        officialPpg: number | null;
+        statLabel: string;
+        statUnit: 'PPG' | 'FG PTS';
         featuredRank: number | null;
       }
     >();
 
-    // 1) Full team statistics (averages) — gives PPG for every player on the roster
+    // 1) Full team statistics (averages) — gives official PPG for every player on the roster
     const avgGroup =
       statsData?.team?.statistics?.personPerformance?.items?.find(
         (g) => g.label.key === 'averages'
@@ -270,37 +279,54 @@ export function TeamScoutingView({
           if (!pid) continue;
           const rawVal = row.statistics[ppgIdx];
           const numVal = toSortableStatValue(rawVal);
+          const hasPpg = numVal > -99999;
           byId.set(pid, {
             id: pid,
             name: row.person.name,
             imageURL: row.person.imageURL,
-            ppgValue: numVal > -99999 ? numVal : null,
-            ppgLabel: formatTableStatValue(rawVal),
+            officialPpg: hasPpg ? numVal : null,
+            statLabel: hasPpg ? numVal.toFixed(1) : formatTableStatValue(rawVal),
+            statUnit: 'PPG',
             featuredRank: null,
           });
         }
       }
     }
 
-    // 2) Featured Top 5 scorers from summary
-    const featured =
-      summaryData?.team?.summary?.featuredStatLeaders?.card?.items || [];
+    // 2) Featured Top 5 scorers from summary — only ingest as PPG if card metric is scoring
+    const featuredCard = summaryData?.team?.summary?.featuredStatLeaders?.card;
+    const featuredHeaderCode = (featuredCard?.header?.code || '').trim().toUpperCase();
+    const featuredHeaderName = (featuredCard?.header?.name || '').trim().toLowerCase();
+    const isScoringFeatured =
+      !featuredCard?.header ||
+      featuredHeaderCode === 'PTS' ||
+      featuredHeaderCode === 'PPG' ||
+      featuredHeaderCode === 'POINTSPERGAME' ||
+      featuredHeaderName.includes('point') ||
+      featuredHeaderName.includes('scor');
+
+    const featured = isScoringFeatured ? featuredCard?.items || [] : [];
     featured.forEach((item, idx) => {
       const pid = item.person.id;
       const existing = byId.get(pid);
       const numVal = toSortableStatValue(item.value);
+      const hasPpg = numVal > -99999;
+      const resolvedPpg = hasPpg ? numVal : existing?.officialPpg ?? null;
       byId.set(pid, {
         id: pid,
         name: item.person.name || existing?.name || 'Player',
         imageURL: item.person.imageURL || existing?.imageURL,
-        ppgValue:
-          numVal > -99999 ? numVal : existing?.ppgValue ?? null,
-        ppgLabel: formatTableStatValue(item.value),
+        officialPpg: resolvedPpg,
+        statLabel:
+          resolvedPpg != null
+            ? resolvedPpg.toFixed(1)
+            : formatTableStatValue(item.value),
+        statUnit: 'PPG',
         featuredRank: idx,
       });
     });
 
-    // 3) Any shooter found in tracked PBP shots who wasn't already listed
+    // 3) Any shooter found in tracked PBP shots without official PPG — label as charted FG PTS, never fake PPG
     if (shotsResult) {
       for (const [pid, list] of Object.entries(shotsResult.shotsByPlayer)) {
         if (!pid || byId.has(pid)) continue;
@@ -309,14 +335,13 @@ export function TeamScoutingView({
           (sum, s) => sum + (s.made ? (s.isThree ? 3 : 2) : 0),
           0
         );
-        const estPpg =
-          shotsResult.trackedGames > 0 ? fgPts / shotsResult.trackedGames : null;
         byId.set(pid, {
           id: pid,
           name: rp?.name || list[0]?.name || 'Player',
           imageURL: rp?.imageURL,
-          ppgValue: estPpg,
-          ppgLabel: estPpg != null ? estPpg.toFixed(1) : `${fgPts}p`,
+          officialPpg: null,
+          statLabel: String(fgPts),
+          statUnit: 'FG PTS',
           featuredRank: null,
         });
       }
@@ -325,28 +350,34 @@ export function TeamScoutingView({
     const entries = Array.from(byId.values()).map((item) => {
       const shots = shotsResult?.shotsByPlayer[item.id] || [];
       const rp = rosterById[item.id];
+      const playerTrackedGames = shotsResult?.playerTrackedGames?.[item.id] || 0;
       return {
         id: item.id,
         name: rp?.name || item.name,
         imageURL: item.imageURL || rp?.imageURL,
-        ppgValue: item.ppgValue,
-        ppgLabel: item.ppgLabel,
+        officialPpg: item.officialPpg,
+        statLabel: item.statLabel,
+        statUnit: item.statUnit,
         featuredRank: item.featuredRank,
         roster: rp,
         shots,
+        playerTrackedGames,
       };
     });
 
-    // Sort: featured Top 5 first (if present), then by PPG descending, then tracked FGA descending
+    // Sort: featured Top 5 first, then official PPG players desc, then PBP-only players by tracked FGA desc
     entries.sort((a, b) => {
       const aFeat = a.featuredRank != null && a.featuredRank < 5;
       const bFeat = b.featuredRank != null && b.featuredRank < 5;
       if (aFeat && bFeat) return a.featuredRank! - b.featuredRank!;
       if (aFeat !== bFeat) return aFeat ? -1 : 1;
 
-      const pa = a.ppgValue ?? -1;
-      const pb = b.ppgValue ?? -1;
-      if (pb !== pa) return pb - pa;
+      const aHasPpg = a.officialPpg != null;
+      const bHasPpg = b.officialPpg != null;
+      if (aHasPpg && bHasPpg && b.officialPpg! !== a.officialPpg!) {
+        return b.officialPpg! - a.officialPpg!;
+      }
+      if (aHasPpg !== bHasPpg) return aHasPpg ? -1 : 1;
       return b.shots.length - a.shots.length;
     });
 
@@ -354,11 +385,13 @@ export function TeamScoutingView({
       id: e.id,
       name: e.name,
       imageURL: e.imageURL,
-      ppgValue: e.ppgValue,
-      ppgLabel: e.ppgValue != null ? e.ppgValue.toFixed(1) : e.ppgLabel,
+      officialPpg: e.officialPpg,
+      statLabel: e.officialPpg != null ? e.officialPpg.toFixed(1) : e.statLabel,
+      statUnit: e.statUnit,
       isTop5: idx < 5,
       roster: e.roster,
       shots: e.shots,
+      playerTrackedGames: e.playerTrackedGames,
     }));
   }, [summaryData, statsData, shotsResult, rosterById]);
 
@@ -377,7 +410,7 @@ export function TeamScoutingView({
   useEffect(() => {
     const names = top5Players
       .slice(0, 5)
-      .map((p) => `${p.name.split(' ').slice(-1)[0]} (${p.ppgLabel})`)
+      .map((p) => `${p.name.split(' ').slice(-1)[0]} (${p.statLabel}${p.statUnit === 'FG PTS' ? 'p' : ''})`)
       .join(', ');
     onMetaChange?.({
       entityName: teamName !== 'Team' ? teamName : undefined,
@@ -393,7 +426,11 @@ export function TeamScoutingView({
     return allTeamPlayers
       .slice(5)
       .filter((p) => p.shots.length >= minFgaThreshold)
-      .sort((a, b) => b.shots.length - a.shots.length || (b.ppgValue ?? 0) - (a.ppgValue ?? 0));
+      .sort(
+        (a, b) =>
+          b.shots.length - a.shots.length ||
+          (b.officialPpg ?? -1) - (a.officialPpg ?? -1)
+      );
   }, [allTeamPlayers, volumeFilter, minFgaThreshold]);
 
   const hiddenLowVolumeCount = useMemo(() => {
@@ -403,13 +440,26 @@ export function TeamScoutingView({
       .filter((p) => p.shots.length > 0 && p.shots.length < minFgaThreshold).length;
   }, [allTeamPlayers, volumeFilter, minFgaThreshold]);
 
+  // Recompute baseline reactively if a matching server snapshot arrives after initial shot load
+  const effectiveBaseline = useMemo(() => {
+    if (!shotsResult) return DEFAULT_LEAGUE_BASELINE;
+    if (!serverBaselineSnapshot) return shotsResult.leagueBaseline;
+    return resolveBaselineWithFixtures({
+      websiteId,
+      seasonId,
+      serverSnapshot: serverBaselineSnapshot,
+      shotsByFixture: shotsResult.shotsByFixture,
+      excludeEntityId: entityId,
+    });
+  }, [shotsResult, serverBaselineSnapshot, websiteId, seasonId, entityId]);
+
   const teamSummary = useMemo(() => {
     if (!shotsResult?.teamShots.length) return null;
     return computeShotEfficiencySummary(
       shotsResult.teamShots,
-      shotsResult.leagueBaseline
+      effectiveBaseline
     );
-  }, [shotsResult]);
+  }, [shotsResult, effectiveBaseline]);
 
   const teamShootingSplits = useMemo(() => {
     const teamShots = shotsResult?.teamShots || [];
@@ -428,18 +478,15 @@ export function TeamScoutingView({
 
   const teamZoneStats = useMemo(() => {
     if (!shotsResult?.teamShots.length) return [];
-    return aggregateZones(shotsResult.teamShots, shotsResult.leagueBaseline);
-  }, [shotsResult]);
+    return aggregateZones(shotsResult.teamShots, effectiveBaseline);
+  }, [shotsResult, effectiveBaseline]);
 
   const teamInsights = useMemo(() => {
     if (!shotsResult?.teamShots.length || !teamSummary) return null;
     const playerInfos: TeamPlayerVolumeInfo[] = allTeamPlayers
       .filter((p) => p.shots.length > 0)
       .map((p) => {
-        const eff = computeShotEfficiencySummary(
-          p.shots,
-          shotsResult.leagueBaseline
-        );
+        const eff = computeShotEfficiencySummary(p.shots, effectiveBaseline);
         return {
           id: p.id,
           name: p.name,
@@ -448,7 +495,7 @@ export function TeamScoutingView({
           efgPct: eff.efgPct,
           pps: eff.pps,
           pointsOverExpected: eff.pointsOverExpected,
-          ppgLabel: p.ppgLabel,
+          ppgLabel: p.statUnit === 'PPG' ? p.statLabel : undefined,
         };
       });
 
@@ -468,7 +515,7 @@ export function TeamScoutingView({
       opponentShots: shotsResult.opponentShots,
       zoneStats: teamZoneStats,
       summary: teamSummary,
-      baseline: shotsResult.leagueBaseline,
+      baseline: effectiveBaseline,
       metric,
       mode,
       players: playerInfos,
@@ -478,6 +525,7 @@ export function TeamScoutingView({
     });
   }, [
     shotsResult,
+    effectiveBaseline,
     teamSummary,
     teamZoneStats,
     allTeamPlayers,
@@ -510,17 +558,27 @@ export function TeamScoutingView({
   ];
 
   const displayedCount = top5Players.length + extraQualifiedPlayers.length;
-  const leagueTag = leagueShortName ? leagueShortName.toUpperCase() : 'LEAGUE';
+  const compHeaderTag =
+    effectiveBaseline.source === 'prior' || !effectiveBaseline.isEmpirical
+      ? 'FIBA BASELINE'
+      : effectiveBaseline.source === 'opponents'
+      ? 'OPPONENTS'
+      : leagueShortName
+      ? leagueShortName.toUpperCase()
+      : 'LEAGUE';
+  const compLegendTag =
+    effectiveBaseline.source === 'prior' || !effectiveBaseline.isEmpirical
+      ? 'FIBA Baseline'
+      : effectiveBaseline.source === 'opponents'
+      ? 'Opp Avg'
+      : `${leagueShortName || 'League'} Avg`;
 
   const renderPlayerCard = (player: ScoutingPlayerEntry, rankNum: number) => {
     if (!shotsResult) return null;
     const playerShots = player.shots;
     const metaLine = formatPlayerMetaParts(player.roster);
-    const eff = computeShotEfficiencySummary(
-      playerShots,
-      shotsResult.leagueBaseline
-    );
-    const playerZones = aggregateZones(playerShots, shotsResult.leagueBaseline);
+    const eff = computeShotEfficiencySummary(playerShots, effectiveBaseline);
+    const playerZones = aggregateZones(playerShots, effectiveBaseline);
     const topZones = playerZones
       .filter((z) => z.attempts > 0)
       .sort((a, b) => b.points - a.points || b.attempts - a.attempts)
@@ -530,7 +588,7 @@ export function TeamScoutingView({
         ? generateCompactPlayerNote({
             zoneStats: playerZones,
             summary: eff,
-            baseline: shotsResult.leagueBaseline,
+            baseline: effectiveBaseline,
             metric,
             mode,
           })
@@ -541,7 +599,9 @@ export function TeamScoutingView({
         id: player.id,
         name: player.name,
         imageURL: player.imageURL,
-        ppgLabel: player.ppgLabel,
+        statLabel: player.statLabel,
+        statUnit: player.statUnit,
+        playerTrackedGames: player.playerTrackedGames,
         rank: rankNum,
         roster: player.roster,
         shots: playerShots,
@@ -662,7 +722,7 @@ export function TeamScoutingView({
           >
             <div style={{ textAlign: 'right', lineHeight: 1.15 }}>
               <div style={{ fontSize: 15, fontWeight: 800 }}>
-                {player.ppgLabel}
+                {player.statLabel}
               </div>
               <div
                 style={{
@@ -671,7 +731,7 @@ export function TeamScoutingView({
                   fontWeight: 600,
                 }}
               >
-                PPG
+                {player.statUnit}
               </div>
             </div>
             <Maximize2 size={13} color="var(--text-muted)" />
@@ -770,7 +830,7 @@ export function TeamScoutingView({
                 showTeamLegend={false}
                 defaultMode={mode}
                 defaultMetric={metric}
-                leagueBaseline={shotsResult.leagueBaseline}
+                leagueBaseline={effectiveBaseline}
                 leagueLabel={leagueShortName}
                 subjectName={player.name}
                 showEfficiencyAnalytics={false}
@@ -956,7 +1016,11 @@ export function TeamScoutingView({
                     : ''}
                   {standingRow && shotsResult ? ' · ' : ''}
                   {shotsResult
-                    ? `${shotsResult.trackedGames} tracked games · ${shotsResult.teamShots.length} team FGA`
+                    ? `${
+                        shotsResult.totalGames > shotsResult.trackedGames
+                          ? `${shotsResult.trackedGames}/${shotsResult.totalGames}`
+                          : shotsResult.trackedGames
+                      } tracked games · ${shotsResult.teamShots.length} team FGA`
                     : ''}
                 </div>
               </div>
@@ -1073,46 +1137,17 @@ export function TeamScoutingView({
                 flexWrap: 'wrap',
               }}
             >
-              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                 <span className="card-title" style={{ margin: 0 }}>
                   Team Shot Profile
                 </span>
                 <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
-                  vs {leagueShortName || 'League'} Avg
-                  {shotsResult.leagueBaseline.isEmpirical
-                    ? ` (${shotsResult.leagueBaseline.sampleShots.toLocaleString()} shots)`
-                    : ''}
+                  {formatBaselineComparatorLabel(effectiveBaseline, leagueShortName)}
                 </span>
               </div>
-
-              {!isDesktop && (
-                <button
-                  type="button"
-                  onClick={() => setShowTeamCourt((v) => !v)}
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 5,
-                    padding: '4px 10px',
-                    borderRadius: 999,
-                    background: 'rgba(255,255,255,0.06)',
-                    border: '1px solid var(--border)',
-                    fontSize: 11.5,
-                    fontWeight: 700,
-                    color: 'var(--text)',
-                  }}
-                >
-                  <span>
-                    {showTeamCourt
-                      ? 'Hide Team Shot Map'
-                      : `Team Shot Map (${shotsResult.teamShots.length} FGA)`}
-                  </span>
-                  {showTeamCourt ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-                </button>
-              )}
             </div>
 
-            <div className={`scouting-summary-grid ${effectiveShowTeamCourt ? 'with-court' : ''}`}>
+            <div className="scouting-summary-grid with-court">
               {/* Left Column: Scorecard + Shooting Splits + Diet */}
               <div className="scouting-left-col">
 
@@ -1131,9 +1166,9 @@ export function TeamScoutingView({
                   label: 'eFG%',
                   val: `${teamSummary.efgPct.toFixed(1)}%`,
                   color:
-                    teamSummary.efgPct >= shotsResult.leagueBaseline.overallEfgPct + 1.5
+                    teamSummary.efgPct >= effectiveBaseline.overallEfgPct + 1.5
                       ? '#4ade80'
-                      : teamSummary.efgPct <= shotsResult.leagueBaseline.overallEfgPct - 1.5
+                      : teamSummary.efgPct <= effectiveBaseline.overallEfgPct - 1.5
                       ? '#f87171'
                       : 'var(--text)',
                 },
@@ -1211,7 +1246,7 @@ export function TeamScoutingView({
                   color: 'var(--text-secondary)',
                 }}
               >
-                <span>TEAM SHOT DIET vs {leagueTag}</span>
+                <span>TEAM SHOT DIET vs {compHeaderTag}</span>
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                   <span
                     style={{
@@ -1222,7 +1257,7 @@ export function TeamScoutingView({
                       display: 'inline-block',
                     }}
                   />
-                  <span>{leagueShortName || 'League'} Avg</span>
+                  <span>{compLegendTag}</span>
                 </span>
               </div>
 
@@ -1268,9 +1303,9 @@ export function TeamScoutingView({
                 </div>
 
                 {[
-                  shotsResult.leagueBaseline.diet.rimPct,
-                  shotsResult.leagueBaseline.diet.rimPct +
-                    shotsResult.leagueBaseline.diet.midPct,
+                  effectiveBaseline.diet.rimPct,
+                  effectiveBaseline.diet.rimPct +
+                    effectiveBaseline.diet.midPct,
                 ].map((pos, idx) => (
                   <div
                     key={idx}
@@ -1303,25 +1338,20 @@ export function TeamScoutingView({
                   {
                     label: 'Paint',
                     pct: teamSummary.diet.rimPct,
-                    delta:
-                      teamSummary.diet.rimPct -
-                      shotsResult.leagueBaseline.diet.rimPct,
+                    delta: teamSummary.diet.rimPct - effectiveBaseline.diet.rimPct,
                     dot: '#ef4444',
                   },
                   {
                     label: 'Mid',
                     pct: teamSummary.diet.midPct,
-                    delta:
-                      teamSummary.diet.midPct -
-                      shotsResult.leagueBaseline.diet.midPct,
+                    delta: teamSummary.diet.midPct - effectiveBaseline.diet.midPct,
                     dot: '#38bdf8',
                   },
                   {
                     label: '3PT',
                     pct: teamSummary.diet.threePct,
                     delta:
-                      teamSummary.diet.threePct -
-                      shotsResult.leagueBaseline.diet.threePct,
+                      teamSummary.diet.threePct - effectiveBaseline.diet.threePct,
                     dot: '#f59e0b',
                   },
                 ].map((seg) => (
@@ -1385,28 +1415,26 @@ export function TeamScoutingView({
             </div>
             </div>
 
-            {/* Middle Column: Team Shot Chart */}
-            {effectiveShowTeamCourt && (
-              <div className="scouting-team-court-col">
-                <CourtShotPlot
-                  key={`team-${entityId}-${mode}-${metric}`}
-                  shots={shotsResult.teamShots}
-                  homeColor={teamColor}
-                  awayColor={teamColor}
-                  showTeamLegend={false}
-                  compact={true}
-                  hideSummaryTiles={true}
-                  defaultMode={mode}
-                  defaultMetric={metric}
-                  leagueBaseline={shotsResult.leagueBaseline}
-                  leagueLabel={leagueShortName}
-                  subjectName={teamName}
-                  showEfficiencyAnalytics={false}
-                  showInsights={false}
-                  hideControls={true}
-                />
-              </div>
-            )}
+            {/* Middle Column (Desktop) / Full-Width Chart (Mobile): Team Shot Chart */}
+            <div className="scouting-team-court-col">
+              <CourtShotPlot
+                key={`team-${entityId}-${mode}-${metric}`}
+                shots={shotsResult.teamShots}
+                homeColor={teamColor}
+                awayColor={teamColor}
+                showTeamLegend={false}
+                compact={isDesktop}
+                hideSummaryTiles={true}
+                defaultMode={mode}
+                defaultMetric={metric}
+                leagueBaseline={effectiveBaseline}
+                leagueLabel={leagueShortName}
+                subjectName={teamName}
+                showEfficiencyAnalytics={false}
+                showInsights={false}
+                hideControls={true}
+              />
+            </div>
 
             {/* Right Column: Automated Team Scouting Notes */}
             {teamInsights && (
@@ -1629,7 +1657,7 @@ export function TeamScoutingView({
           teamName={teamName}
           teamColor={teamColor}
           trackedGames={shotsResult.trackedGames}
-          leagueBaseline={shotsResult.leagueBaseline}
+          leagueBaseline={effectiveBaseline}
           leagueShortName={leagueShortName}
           initialMode={mode}
           initialMetric={metric}

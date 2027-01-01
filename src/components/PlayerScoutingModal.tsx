@@ -1,7 +1,12 @@
 import { useEffect } from 'react';
 import { ArrowRight, X } from 'lucide-react';
 import { formatPlayerMetaParts } from '../api';
-import type { LeagueBaseline, NormalizedShot, ShotMetric } from '../shotZones';
+import {
+  formatBaselineComparatorLabel,
+  type LeagueBaseline,
+  type NormalizedShot,
+  type ShotMetric,
+} from '../shotZones';
 import type { EntityRosterPlayer } from '../types';
 import { CourtShotPlot, type ShotPlotMode } from './CourtShotPlot';
 import { ZoneBreakdownCard } from './ZoneBreakdownCard';
@@ -10,7 +15,9 @@ export interface ScoutingModalPlayer {
   id: string;
   name: string;
   imageURL?: string | null;
-  ppgLabel: string;
+  statLabel: string;
+  statUnit: 'PPG' | 'FG PTS';
+  playerTrackedGames?: number;
   rank: number;
   roster?: EntityRosterPlayer;
   shots: NormalizedShot[];
@@ -142,7 +149,7 @@ export function PlayerScoutingModal({
                     fontVariantNumeric: 'tabular-nums',
                   }}
                 >
-                  {player.ppgLabel} PPG
+                  {player.statLabel} {player.statUnit}
                 </span>
               </div>
               <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}>
@@ -214,10 +221,7 @@ export function PlayerScoutingModal({
                     color: 'var(--text-secondary)',
                   }}
                 >
-                  Season · vs {leagueShortName || 'League'} Avg
-                  {leagueBaseline.isEmpirical
-                    ? ` (${leagueBaseline.sampleShots.toLocaleString()} shots)`
-                    : ''}
+                  Season · {formatBaselineComparatorLabel(leagueBaseline, leagueShortName)}
                 </span>
               </div>
               <span
@@ -228,7 +232,10 @@ export function PlayerScoutingModal({
                   fontVariantNumeric: 'tabular-nums',
                 }}
               >
-                {player.shots.length} FGA · {trackedGames}G
+                {player.shots.length} FGA ·{' '}
+                {player.playerTrackedGames && player.playerTrackedGames > 0
+                  ? `${player.playerTrackedGames}G`
+                  : `${trackedGames} team G`}
               </span>
             </div>
 

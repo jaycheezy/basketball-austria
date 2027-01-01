@@ -7,7 +7,8 @@ export type MainScreen =
   | 'leaders'
   | 'team'
   | 'person'
-  | 'scouting';
+  | 'scouting'
+  | 'matchup';
 
 interface BottomNavProps {
   screen: MainScreen;

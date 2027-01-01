@@ -78,9 +78,13 @@ export default async (req: Request, context: Context): Promise<Response> => {
   if (existing && existing.totalShots > 0) {
     const ageMs = Date.now() - Date.parse(existing.updatedAt || '');
     const isStale = !Number.isFinite(ageMs) || ageMs >= STALE_AFTER_MS;
+    const exhaustedProvisional = Object.values(
+      existing.provisionalFixtures || {}
+    ).filter((p) => p.checks >= 6).length;
     const isIncomplete =
       existing.finishedGamesTotal > 0 &&
-      existing.processedFixtureIds.length < existing.finishedGamesTotal;
+      existing.processedFixtureIds.length + exhaustedProvisional <
+        existing.finishedGamesTotal;
 
     if ((isStale || isIncomplete) && store) {
       const targetStore = store;

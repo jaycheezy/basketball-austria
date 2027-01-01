@@ -46,6 +46,8 @@ export interface ZoneBaseline {
   sampleAttempts: number;
 }
 
+export type BaselineSource = 'league' | 'opponents' | 'prior';
+
 export interface LeagueBaseline {
   zones: Record<ZoneId, ZoneBaseline>;
   overallEfgPct: number;
@@ -57,6 +59,8 @@ export interface LeagueBaseline {
   };
   sampleShots: number;
   isEmpirical: boolean;
+  source: BaselineSource;
+  gamesCount?: number;
 }
 
 /** Compact server-aggregated league zone counts from /api/league-baseline */
@@ -71,8 +75,39 @@ export interface LeagueBaselineSnapshot {
   finishedGamesTotal: number;
   totalShots: number;
   processedFixtureIds: string[];
+  provisionalFixtures?: Record<
+    string,
+    { checkedAt: string; checks: number; shots: number }
+  >;
   zones: Record<ZoneId, [number, number]>;
   byTeam: Record<string, Record<ZoneId, [number, number]>>;
+}
+
+export function formatBaselineComparatorLabel(
+  baseline: LeagueBaseline,
+  leagueShortName?: string
+): string {
+  const league = leagueShortName || 'League';
+  if (baseline.source === 'prior' || !baseline.isEmpirical) {
+    return 'vs FIBA Baseline';
+  }
+  if (baseline.source === 'opponents') {
+    return `vs Opponents (${baseline.sampleShots.toLocaleString()} shots)`;
+  }
+  return `vs ${league} Avg (${baseline.sampleShots.toLocaleString()} shots)`;
+}
+
+export function formatBaselineShortName(
+  baseline: LeagueBaseline,
+  leagueShortName?: string
+): string {
+  if (baseline.source === 'prior' || !baseline.isEmpirical) {
+    return 'FIBA baseline';
+  }
+  if (baseline.source === 'opponents') {
+    return 'opponents faced';
+  }
+  return `${leagueShortName || 'league'} avg`;
 }
 
 export interface ZoneStats {
@@ -278,6 +313,7 @@ export function createDefaultLeagueBaseline(): LeagueBaseline {
     },
     sampleShots: 0,
     isEmpirical: false,
+    source: 'prior',
   };
 }
 
@@ -300,17 +336,23 @@ const SYMMETRIC_ZONE_PAIR: Partial<Record<ZoneId, ZoneId>> = {
  */
 export function buildLeagueBaseline(
   leagueShots: NormalizedShot[],
-  options?: { excludeEntityId?: string }
+  options?: {
+    excludeEntityId?: string;
+    sourceHint?: BaselineSource;
+    gamesCount?: number;
+  }
 ): LeagueBaseline {
   if (!leagueShots.length) return DEFAULT_LEAGUE_BASELINE;
 
   let sample = leagueShots;
+  let excludedActiveTeam = false;
   if (options?.excludeEntityId) {
     const others = leagueShots.filter(
       (s) => s.entityId !== options.excludeEntityId
     );
     if (others.length >= 120) {
       sample = others;
+      excludedActiveTeam = true;
     }
   }
 
@@ -336,7 +378,20 @@ export function buildLeagueBaseline(
     else if (zdef.dietBucket === 'mid') midAtt += 1;
   }
 
-  return buildBaselineFromZoneCounts(zoneCounts, totalPts, rimAtt, midAtt, sample.length);
+  const resolvedSource: BaselineSource =
+    sample.length < 120
+      ? 'prior'
+      : options?.sourceHint || (excludedActiveTeam ? 'opponents' : 'league');
+
+  return buildBaselineFromZoneCounts(
+    zoneCounts,
+    totalPts,
+    rimAtt,
+    midAtt,
+    sample.length,
+    resolvedSource,
+    options?.gamesCount
+  );
 }
 
 function buildBaselineFromZoneCounts(
@@ -344,7 +399,9 @@ function buildBaselineFromZoneCounts(
   totalPts: number,
   rimAtt: number,
   midAtt: number,
-  n: number
+  n: number,
+  source: BaselineSource,
+  gamesCount?: number
 ): LeagueBaseline {
   if (n <= 0) return DEFAULT_LEAGUE_BASELINE;
 
@@ -386,6 +443,7 @@ function buildBaselineFromZoneCounts(
     100;
   const threePct = Math.max(0, 100 - rimPct - midPct);
 
+  const isEmpirical = n >= 120;
   return {
     zones,
     overallEfgPct,
@@ -396,14 +454,17 @@ function buildBaselineFromZoneCounts(
       threePct,
     },
     sampleShots: n,
-    isEmpirical: n >= 120,
+    isEmpirical,
+    source: isEmpirical ? source : 'prior',
+    gamesCount,
   };
 }
 
 /**
  * Builds a symmetric LeagueBaseline directly from a server-aggregated /api/league-baseline
- * snapshot, subtracting `excludeEntityId` in O(1) so a team's own shots never pollute its
- * benchmark, and folding in any locally loaded shots from games not yet in the snapshot.
+ * snapshot, folding in any locally loaded shots from games not yet in the snapshot, and
+ * deciding `excludeEntityId` eligibility once after merging so snapshot and raw loaders
+ * produce identical sample sizes near the 120-shot threshold.
  */
 export function buildLeagueBaselineFromSnapshot(
   snapshot: LeagueBaselineSnapshot,
@@ -412,32 +473,63 @@ export function buildLeagueBaselineFromSnapshot(
     extraShots?: NormalizedShot[];
   }
 ): LeagueBaseline {
-  const zoneCounts = new Map<ZoneId, { att: number; made: number }>();
-  const excludeCounts = options?.excludeEntityId
+  // First merge snapshot totals + extraShots into combined totals & excluded-team totals
+  const allZoneCounts = new Map<ZoneId, { att: number; made: number }>();
+  const exZoneCounts = new Map<ZoneId, { att: number; made: number }>();
+  const snapExclude = options?.excludeEntityId
     ? snapshot.byTeam?.[options.excludeEntityId]
     : undefined;
 
-  // Check if subtracting target team leaves a healthy league sample
+  let combinedTotalAtt = 0;
   let excludedTotalAtt = 0;
-  if (excludeCounts) {
-    for (const z of FIBA_ZONES) {
-      excludedTotalAtt += excludeCounts[z.id]?.[0] ?? 0;
+
+  for (const z of FIBA_ZONES) {
+    const rawPair = snapshot.zones[z.id] || [0, 0];
+    const exPair = snapExclude?.[z.id] || [0, 0];
+    allZoneCounts.set(z.id, { att: rawPair[0], made: rawPair[1] });
+    exZoneCounts.set(z.id, { att: exPair[0], made: exPair[1] });
+    combinedTotalAtt += rawPair[0];
+    excludedTotalAtt += exPair[0];
+  }
+
+  if (options?.extraShots?.length) {
+    for (const s of options.extraShots) {
+      const zid = classifyShotZone(s);
+      const madeInc = s.made ? 1 : 0;
+      const allBucket = allZoneCounts.get(zid)!;
+      allBucket.att += 1;
+      allBucket.made += madeInc;
+      combinedTotalAtt += 1;
+
+      if (options.excludeEntityId && s.entityId === options.excludeEntityId) {
+        const exBucket = exZoneCounts.get(zid)!;
+        exBucket.att += 1;
+        exBucket.made += madeInc;
+        excludedTotalAtt += 1;
+      }
     }
   }
-  const applyExclude =
-    excludeCounts != null && snapshot.totalShots - excludedTotalAtt >= 120;
 
+  // Decide exclusion once on the fully merged sample (identical rule to buildLeagueBaseline)
+  const applyExclude =
+    Boolean(options?.excludeEntityId) &&
+    excludedTotalAtt > 0 &&
+    combinedTotalAtt - excludedTotalAtt >= 120;
+
+  const finalCounts = new Map<ZoneId, { att: number; made: number }>();
   let totalShots = 0;
   let totalPts = 0;
   let rimAtt = 0;
   let midAtt = 0;
 
   for (const z of FIBA_ZONES) {
-    const rawPair = snapshot.zones[z.id] || [0, 0];
-    const exPair = applyExclude ? excludeCounts?.[z.id] || [0, 0] : [0, 0];
-    const att = Math.max(0, rawPair[0] - exPair[0]);
-    const made = Math.max(0, Math.min(att, rawPair[1] - exPair[1]));
-    zoneCounts.set(z.id, { att, made });
+    const a = allZoneCounts.get(z.id)!;
+    const e = exZoneCounts.get(z.id)!;
+    const att = applyExclude ? Math.max(0, a.att - e.att) : a.att;
+    const made = applyExclude
+      ? Math.max(0, Math.min(att, a.made - e.made))
+      : a.made;
+    finalCounts.set(z.id, { att, made });
 
     totalShots += att;
     totalPts += made * (z.isThree ? 3 : 2);
@@ -445,32 +537,22 @@ export function buildLeagueBaselineFromSnapshot(
     else if (z.dietBucket === 'mid') midAtt += att;
   }
 
-  // Merge any brand-new local shots from games not yet in snapshot.processedFixtureIds
-  if (options?.extraShots?.length) {
-    for (const s of options.extraShots) {
-      if (options.excludeEntityId && s.entityId === options.excludeEntityId) {
-        continue;
-      }
-      const zid = classifyShotZone(s);
-      const zdef = ZONE_MAP[zid];
-      const bucket = zoneCounts.get(zid)!;
-      bucket.att += 1;
-      totalShots += 1;
-      if (s.made) {
-        bucket.made += 1;
-        totalPts += s.isThree ? 3 : 2;
-      }
-      if (zdef.dietBucket === 'rim') rimAtt += 1;
-      else if (zdef.dietBucket === 'mid') midAtt += 1;
-    }
-  }
+  const teamCount = Object.keys(snapshot.byTeam || {}).length;
+  const source: BaselineSource =
+    totalShots < 120
+      ? 'prior'
+      : teamCount >= 3 || snapshot.gamesCount >= 6
+      ? 'league'
+      : 'opponents';
 
   return buildBaselineFromZoneCounts(
-    zoneCounts,
+    finalCounts,
     totalPts,
     rimAtt,
     midAtt,
-    totalShots
+    totalShots,
+    source,
+    snapshot.gamesCount
   );
 }
 

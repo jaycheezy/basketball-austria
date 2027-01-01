@@ -28,6 +28,12 @@ export type ZoneCountPair = [number, number];
 
 export type ZoneCountRecord = Record<BaselineZoneId, ZoneCountPair>;
 
+export interface ProvisionalFixtureMeta {
+  checkedAt: string;
+  checks: number;
+  shots: number;
+}
+
 export interface LeagueBaselineSnapshot {
   version: 1;
   leagueKey: string;
@@ -39,9 +45,14 @@ export interface LeagueBaselineSnapshot {
   finishedGamesTotal: number;
   totalShots: number;
   processedFixtureIds: string[];
+  provisionalFixtures?: Record<string, ProvisionalFixtureMeta>;
   zones: ZoneCountRecord;
   byTeam: Record<string, ZoneCountRecord>;
 }
+
+const MIN_COMPLETE_GAME_SHOTS = 20;
+const PROVISIONAL_RECHECK_MS = 3 * 60 * 60 * 1000; // 3 hours
+const PROVISIONAL_MAX_CHECKS = 6;
 
 export function createEmptyZoneCounts(): ZoneCountRecord {
   const out = {} as ZoneCountRecord;
@@ -230,10 +241,26 @@ export async function refreshLeagueBaselineSnapshot(params: {
   const processedSet = new Set<string>(
     canReuse ? existing.processedFixtureIds || [] : []
   );
+  const provisionalFixtures: Record<string, ProvisionalFixtureMeta> = {};
+  if (canReuse && existing.provisionalFixtures) {
+    for (const [fid, meta] of Object.entries(existing.provisionalFixtures)) {
+      if (!processedSet.has(fid)) {
+        provisionalFixtures[fid] = { ...meta };
+      }
+    }
+  }
   let gamesCount = canReuse ? existing.gamesCount || 0 : 0;
   let totalShots = canReuse ? existing.totalShots || 0 : 0;
 
-  const missingIds = finishedIds.filter((fid) => !processedSet.has(fid));
+  const nowMs = Date.now();
+  const missingIds = finishedIds.filter((fid) => {
+    if (processedSet.has(fid)) return false;
+    const prov = provisionalFixtures[fid];
+    if (!prov) return true;
+    if (prov.checks >= PROVISIONAL_MAX_CHECKS) return false;
+    const age = nowMs - Date.parse(prov.checkedAt || '');
+    return !Number.isFinite(age) || age >= PROVISIONAL_RECHECK_MS;
+  });
   let addedGames = 0;
 
   for (let i = 0; i < missingIds.length; i += batchSize) {
@@ -257,45 +284,71 @@ export async function refreshLeagueBaselineSnapshot(params: {
 
     for (const { fid, pbp } of results) {
       if (!pbp) continue; // Skip transient failures so they retry next refresh
-      processedSet.add(fid);
-      addedGames += 1;
 
-      let gameShots = 0;
+      // Collect validated shots for this fixture first so partial/empty games stay provisional
+      const gameEvents: Array<{
+        entityId: string;
+        zid: BaselineZoneId;
+        madeInc: number;
+      }> = [];
+
       for (const period of pbp.periodData || []) {
         for (const ev of period.events || []) {
           if (ev.eventType !== '2pt' && ev.eventType !== '3pt') continue;
           if (ev.x == null || ev.y == null || !ev.entityId) continue;
+          if (typeof ev.success !== 'boolean') continue;
 
-          const zid = classifyRawShot(ev.x, ev.y, ev.eventType === '3pt');
-          const madeInc = ev.success === true ? 1 : 0;
-
-          zones[zid][0] += 1;
-          zones[zid][1] += madeInc;
-
-          let teamCounts = byTeam[ev.entityId];
-          if (!teamCounts) {
-            teamCounts = createEmptyZoneCounts();
-            byTeam[ev.entityId] = teamCounts;
-          }
-          teamCounts[zid][0] += 1;
-          teamCounts[zid][1] += madeInc;
-
-          gameShots += 1;
-          totalShots += 1;
+          gameEvents.push({
+            entityId: ev.entityId,
+            zid: classifyRawShot(ev.x, ev.y, ev.eventType === '3pt'),
+            madeInc: ev.success ? 1 : 0,
+          });
         }
       }
 
-      if (gameShots > 0) {
-        gamesCount += 1;
+      if (gameEvents.length < MIN_COMPLETE_GAME_SHOTS) {
+        const prev = provisionalFixtures[fid];
+        provisionalFixtures[fid] = {
+          checkedAt: new Date().toISOString(),
+          checks: (prev?.checks || 0) + 1,
+          shots: gameEvents.length,
+        };
+        continue;
+      }
+
+      delete provisionalFixtures[fid];
+      processedSet.add(fid);
+      addedGames += 1;
+      gamesCount += 1;
+
+      for (const item of gameEvents) {
+        zones[item.zid][0] += 1;
+        zones[item.zid][1] += item.madeInc;
+
+        let teamCounts = byTeam[item.entityId];
+        if (!teamCounts) {
+          teamCounts = createEmptyZoneCounts();
+          byTeam[item.entityId] = teamCounts;
+        }
+        teamCounts[item.zid][0] += 1;
+        teamCounts[item.zid][1] += item.madeInc;
+        totalShots += 1;
       }
     }
   }
 
-  const remainingGames = finishedIds.filter((fid) => !processedSet.has(fid)).length;
+  const remainingGames = finishedIds.filter((fid) => {
+    if (processedSet.has(fid)) return false;
+    const prov = provisionalFixtures[fid];
+    if (!prov) return true;
+    return prov.checks < PROVISIONAL_MAX_CHECKS;
+  }).length;
   const changed =
     !canReuse ||
     addedGames > 0 ||
-    existing?.finishedGamesTotal !== finishedIds.length;
+    existing?.finishedGamesTotal !== finishedIds.length ||
+    Object.keys(provisionalFixtures).length !==
+      Object.keys(existing?.provisionalFixtures || {}).length;
 
   const snapshot: LeagueBaselineSnapshot = {
     version: 1,
@@ -308,6 +361,10 @@ export async function refreshLeagueBaselineSnapshot(params: {
     finishedGamesTotal: finishedIds.length,
     totalShots,
     processedFixtureIds: Array.from(processedSet),
+    provisionalFixtures:
+      Object.keys(provisionalFixtures).length > 0
+        ? provisionalFixtures
+        : undefined,
     zones,
     byTeam,
   };
