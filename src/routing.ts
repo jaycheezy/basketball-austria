@@ -93,7 +93,7 @@ export function parseAppRoute(pathname: string, search: string): AppRouteState {
 
   const base: AppRouteState = {
     leagueKey: queryLeague?.key || DEFAULT_LEAGUE.key,
-    screen: 'match',
+    screen: 'games',
     fixtureId: null,
     entityId: null,
     personId: null,
@@ -238,23 +238,38 @@ export function parseAppRoute(pathname: string, search: string): AppRouteState {
 
     // Just /:leagueSlug with no section
     if (maybeLeague && idx === segments.length) {
+      const fixtureFromQs = qs.get('fixtureId');
+      if (fixtureFromQs) {
+        return {
+          ...base,
+          leagueKey,
+          fixtureId: fixtureFromQs,
+          matchTab: normalizeMatchTab(qs.get('tab')) || 'boxscore',
+          screen: 'match',
+        };
+      }
       return {
         ...base,
         leagueKey,
-        fixtureId: qs.get('fixtureId'),
-        matchTab: normalizeMatchTab(qs.get('tab')) || 'boxscore',
-        screen: 'match',
+        screen: 'games',
       };
     }
   }
 
   // Legacy ?league=260&fixtureId=... (without path segments)
   const legacyFixture = qs.get('fixtureId');
+  if (legacyFixture) {
+    return {
+      ...base,
+      screen: 'match',
+      fixtureId: legacyFixture,
+      matchTab: normalizeMatchTab(qs.get('tab')) || 'boxscore',
+    };
+  }
+
   return {
     ...base,
-    screen: 'match',
-    fixtureId: legacyFixture,
-    matchTab: normalizeMatchTab(qs.get('tab')) || 'boxscore',
+    screen: 'games',
   };
 }
 

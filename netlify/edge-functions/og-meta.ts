@@ -87,7 +87,7 @@ const TEAM_TAB_LABEL: Record<string, string> = {
 const PERSON_TAB_LABEL: Record<string, string> = {
   log: 'Game Log',
   statistics: 'Season Splits',
-  shotchart: 'Shot Heatzone',
+  shotchart: 'Shooting Efficiency',
 };
 
 export default async (request: Request, context: Context) => {

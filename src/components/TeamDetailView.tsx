@@ -21,8 +21,7 @@ import type {
   StandingRow,
 } from '../types';
 import { ShareButton } from './ShareButton';
-import { ScoutMatchupPill } from './MatchupScoutingView';
-import { TeamQuickStrip, TeamSelectPill } from './TeamSwitcher';
+import { TeamNameDropdown } from './TeamSwitcher';
 
 interface TeamDetailViewProps {
   websiteId: string;
@@ -36,7 +35,6 @@ interface TeamDetailViewProps {
   onSelectGame: (fixtureId: string) => void;
   onOpenPerson: (personId: string) => void;
   onOpenScouting: () => void;
-  onOpenMatchup?: (fixtureId: string) => void;
   onSwitchTeam?: (entityId: string) => void;
   onBack: () => void;
 }
@@ -53,7 +51,6 @@ export function TeamDetailView({
   onSelectGame,
   onOpenPerson,
   onOpenScouting,
-  onOpenMatchup,
   onSwitchTeam,
   onBack,
 }: TeamDetailViewProps) {
@@ -158,7 +155,7 @@ export function TeamDetailView({
   return (
     <div>
       {/* Team Hero Header */}
-      <section className="hero-wrap">
+      <section className="hero-wrap team-detail-hero">
         <div
           className="hero-glow"
           style={{
@@ -189,19 +186,13 @@ export function TeamDetailView({
               <ArrowLeft size={15} /> Back
             </button>
 
-            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-              {onSwitchTeam && leagueTeams.length > 1 && (
-                <TeamSelectPill
-                  teams={leagueTeams}
-                  activeEntityId={entityId}
-                  onSelectTeam={onSwitchTeam}
-                />
-              )}
-              <ShareButton />
-            </div>
+            <ShareButton />
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+          <div
+            className="team-hero-identity"
+            style={{ position: 'relative', display: 'flex', alignItems: 'center', gap: 14 }}
+          >
             {teamLogo && (
               <img
                 src={teamLogo}
@@ -209,10 +200,19 @@ export function TeamDetailView({
                 style={{ width: 54, height: 54, objectFit: 'contain', flexShrink: 0 }}
               />
             )}
-            <div style={{ minWidth: 0 }}>
-              <div style={{ fontSize: 19, fontWeight: 800, lineHeight: 1.2 }}>
-                {teamName}
-              </div>
+            <div style={{ minWidth: 0, flex: 1 }}>
+              {onSwitchTeam && leagueTeams.length > 1 ? (
+                <TeamNameDropdown
+                  teamName={teamName}
+                  teams={leagueTeams}
+                  activeEntityId={entityId}
+                  onSelectTeam={onSwitchTeam}
+                />
+              ) : (
+                <div style={{ fontSize: 19, fontWeight: 800, lineHeight: 1.2 }}>
+                  {teamName}
+                </div>
+              )}
               {standingRow && (
                 <div
                   style={{
@@ -240,14 +240,6 @@ export function TeamDetailView({
               )}
             </div>
           </div>
-
-          {onSwitchTeam && leagueTeams.length > 1 && (
-            <TeamQuickStrip
-              teams={leagueTeams}
-              activeEntityId={entityId}
-              onSelectTeam={onSwitchTeam}
-            />
-          )}
         </div>
       </section>
 
@@ -359,11 +351,6 @@ export function TeamDetailView({
                           </span>
                         </div>
                       </button>
-                      {label === 'Next Up' && onOpenMatchup && (
-                        <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 6 }}>
-                          <ScoutMatchupPill onClick={() => onOpenMatchup(fx.fixtureId!)} />
-                        </div>
-                      )}
                       </div>
                     );
                   })}

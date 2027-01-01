@@ -40,13 +40,17 @@ interface CourtShotPlotProps {
   compact?: boolean;
   defaultMode?: ShotPlotMode;
   defaultMetric?: ShotMetric;
+  onMetricChange?: (metric: ShotMetric) => void;
   leagueBaseline?: LeagueBaseline;
   leagueLabel?: string;
   subjectName?: string;
   showEfficiencyAnalytics?: boolean;
   showInsights?: boolean;
   hideControls?: boolean;
+  hideModeTabs?: boolean;
   hideSummaryTiles?: boolean;
+  scorecardAboveControls?: boolean;
+  controlsSubtitle?: string;
   madeOnlyMarkers?: boolean;
   splitDesktop?: boolean;
   rightFooter?: ReactNode;
@@ -92,13 +96,17 @@ export function CourtShotPlot({
   compact = false,
   defaultMode = 'dots',
   defaultMetric = 'vsAvg',
+  onMetricChange,
   leagueBaseline = DEFAULT_LEAGUE_BASELINE,
   leagueLabel,
   subjectName,
   showEfficiencyAnalytics = false,
   showInsights = false,
   hideControls = false,
+  hideModeTabs = false,
   hideSummaryTiles = false,
+  scorecardAboveControls = false,
+  controlsSubtitle,
   madeOnlyMarkers = false,
   splitDesktop = false,
   rightFooter,
@@ -422,16 +430,6 @@ export function CourtShotPlot({
         </span>
       </div>
 
-      <div
-        style={{
-          fontSize: 10.5,
-          color: 'var(--text-muted)',
-          marginBottom: 8,
-        }}
-      >
-        {insights.colorKeyHint}
-      </div>
-
       <p
         style={{
           margin: '0 0 9px',
@@ -489,8 +487,121 @@ export function CourtShotPlot({
     </div>
   ) : null;
 
+  const efficiencyScorecard =
+    showEfficiencyAnalytics && attCount > 0 ? (
+      <div
+        style={{
+          background: 'rgba(255, 255, 255, 0.03)',
+          border: '1px solid var(--border)',
+          borderRadius: 12,
+          padding: '10px 6px',
+        }}
+      >
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(4, 1fr)',
+            textAlign: 'center',
+            fontVariantNumeric: 'tabular-nums',
+          }}
+        >
+          {(
+            [
+              {
+                key: 'efg' as MetricExplainKey,
+                label: 'eFG%',
+                value: `${summary.efgPct.toFixed(1)}%`,
+                color: efgColor,
+              },
+              {
+                key: 'pps' as MetricExplainKey,
+                label: 'PPS',
+                value: summary.pps.toFixed(2),
+                color: 'var(--text)',
+              },
+              {
+                key: 'xpps' as MetricExplainKey,
+                label: 'xPPS',
+                value: summary.xPps.toFixed(2),
+                color: 'var(--text)',
+              },
+              {
+                key: 'vsexp' as MetricExplainKey,
+                label: 'vs Exp',
+                value: formatSignedNumber(summary.pointsOverExpected, 1),
+                color: vsExpColor,
+              },
+            ] as const
+          ).map((tile, idx) => (
+            <button
+              key={tile.key}
+              type="button"
+              onClick={() =>
+                setActiveMetricExplain((prev) =>
+                  prev === tile.key ? null : tile.key
+                )
+              }
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                gap: 3,
+                padding: '2px 4px',
+                borderLeft:
+                  idx > 0 ? '1px solid rgba(255,255,255,0.07)' : 'none',
+              }}
+            >
+              <span
+                style={{
+                  fontSize: 10.5,
+                  fontWeight: 600,
+                  color:
+                    activeMetricExplain === tile.key
+                      ? '#ffffff'
+                      : 'var(--text-secondary)',
+                }}
+              >
+                {tile.label}
+              </span>
+              <span
+                style={{
+                  fontFamily: 'var(--font-display)',
+                  fontSize: 19,
+                  fontWeight: 800,
+                  letterSpacing: '-0.02em',
+                  color: tile.color,
+                  lineHeight: 1.1,
+                }}
+              >
+                {tile.value}
+              </span>
+            </button>
+          ))}
+        </div>
+
+        {activeMetricExplain && (
+          <div
+            style={{
+              marginTop: 8,
+              paddingTop: 7,
+              paddingLeft: 8,
+              paddingRight: 8,
+              borderTop: '1px solid rgba(255,255,255,0.07)',
+              fontSize: 11,
+              color: 'var(--text-secondary)',
+              textAlign: 'center',
+            }}
+          >
+            {metricExplainCopy[activeMetricExplain]}
+          </div>
+        )}
+      </div>
+    ) : null;
+
   const primaryVisual = (
     <div style={{ display: 'flex', flexDirection: 'column', gap: compact ? 8 : 10 }}>
+      {scorecardAboveControls && efficiencyScorecard}
+
       {/* View Mode & Metric Toggles */}
       {!hideControls && (
         <div
@@ -503,42 +614,44 @@ export function CourtShotPlot({
             flexWrap: compact ? 'wrap' : 'nowrap',
           }}
         >
-          <div
-            style={{
-              display: compact ? 'inline-flex' : 'grid',
-              gridTemplateColumns: compact ? undefined : '1.35fr 1fr 1fr 1fr',
-              background: 'rgba(255,255,255,0.055)',
-              borderRadius: 999,
-              padding: 3,
-              border: '1px solid var(--border)',
-            }}
-          >
-            {modeTabs.map(([id, label]) => (
-              <button
-                key={id}
-                type="button"
-                onClick={() => {
-                  setMode(id);
-                  setSelectedShotId(null);
-                  setSelectedZoneId(null);
-                  setSelectedHexId(null);
-                }}
-                style={{
-                  padding: compact ? '4px 8px' : '6px 8px',
-                  borderRadius: 999,
-                  fontSize: compact ? 11.5 : 12,
-                  fontWeight: 700,
-                  background: mode === id ? '#ffffff' : 'transparent',
-                  color: mode === id ? '#000000' : 'var(--text-secondary)',
-                  boxShadow: mode === id ? '0 1px 5px rgba(0,0,0,0.45)' : 'none',
-                  transition: 'all 0.15s ease',
-                  whiteSpace: 'nowrap',
-                }}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
+          {!hideModeTabs && (
+            <div
+              style={{
+                display: compact ? 'inline-flex' : 'grid',
+                gridTemplateColumns: compact ? undefined : '1.35fr 1fr 1fr 1fr',
+                background: 'rgba(255,255,255,0.055)',
+                borderRadius: 999,
+                padding: 3,
+                border: '1px solid var(--border)',
+              }}
+            >
+              {modeTabs.map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => {
+                    setMode(id);
+                    setSelectedShotId(null);
+                    setSelectedZoneId(null);
+                    setSelectedHexId(null);
+                  }}
+                  style={{
+                    padding: compact ? '4px 8px' : '6px 8px',
+                    borderRadius: 999,
+                    fontSize: compact ? 11.5 : 12,
+                    fontWeight: 700,
+                    background: mode === id ? '#ffffff' : 'transparent',
+                    color: mode === id ? '#000000' : 'var(--text-secondary)',
+                    boxShadow: mode === id ? '0 1px 5px rgba(0,0,0,0.45)' : 'none',
+                    transition: 'all 0.15s ease',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
 
           {mode !== 'dots' && (
             <div
@@ -560,7 +673,10 @@ export function CourtShotPlot({
                   <button
                     key={id}
                     type="button"
-                    onClick={() => setMetric(id)}
+                    onClick={() => {
+                      setMetric(id);
+                      onMetricChange?.(id);
+                    }}
                     style={{
                       padding: compact ? '4px 8px' : '5px 14px',
                       borderRadius: 999,
@@ -579,6 +695,33 @@ export function CourtShotPlot({
               </div>
             </div>
           )}
+        </div>
+      )}
+
+      {controlsSubtitle && (
+        <div
+          style={{
+            fontSize: 11.5,
+            color: 'var(--text-secondary)',
+            textAlign: 'center',
+            marginTop: -2,
+          }}
+        >
+          {controlsSubtitle}
+        </div>
+      )}
+
+      {insights?.colorKeyHint && (
+        <div
+          style={{
+            fontSize: 10.5,
+            color: 'var(--text-muted)',
+            textAlign: 'center',
+            lineHeight: 1.3,
+            marginTop: controlsSubtitle ? -4 : 0,
+          }}
+        >
+          {insights.colorKeyHint}
         </div>
       )}
 
@@ -1347,113 +1490,7 @@ export function CourtShotPlot({
       {/* Advanced 4-Column Efficiency Scorecard & Shot Diet vs League (Season / Analytics View) */}
       {showEfficiencyAnalytics && attCount > 0 && (
         <>
-          <div
-            style={{
-              background: 'rgba(255, 255, 255, 0.03)',
-              border: '1px solid var(--border)',
-              borderRadius: 12,
-              padding: '10px 6px',
-            }}
-          >
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(4, 1fr)',
-                textAlign: 'center',
-                fontVariantNumeric: 'tabular-nums',
-              }}
-            >
-              {(
-                [
-                  {
-                    key: 'efg' as MetricExplainKey,
-                    label: 'eFG%',
-                    value: `${summary.efgPct.toFixed(1)}%`,
-                    color: efgColor,
-                  },
-                  {
-                    key: 'pps' as MetricExplainKey,
-                    label: 'PPS',
-                    value: summary.pps.toFixed(2),
-                    color: 'var(--text)',
-                  },
-                  {
-                    key: 'xpps' as MetricExplainKey,
-                    label: 'xPPS',
-                    value: summary.xPps.toFixed(2),
-                    color: 'var(--text)',
-                  },
-                  {
-                    key: 'vsexp' as MetricExplainKey,
-                    label: 'vs Exp',
-                    value: formatSignedNumber(summary.pointsOverExpected, 1),
-                    color: vsExpColor,
-                  },
-                ] as const
-              ).map((tile, idx) => (
-                <button
-                  key={tile.key}
-                  type="button"
-                  onClick={() =>
-                    setActiveMetricExplain((prev) =>
-                      prev === tile.key ? null : tile.key
-                    )
-                  }
-                  style={{
-                    display: 'flex',
-                    flexDirection: 'column',
-                    alignItems: 'center',
-                    gap: 3,
-                    padding: '2px 4px',
-                    borderLeft:
-                      idx > 0 ? '1px solid rgba(255,255,255,0.07)' : 'none',
-                  }}
-                >
-                  <span
-                    style={{
-                      fontSize: 10.5,
-                      fontWeight: 600,
-                      color:
-                        activeMetricExplain === tile.key
-                          ? '#ffffff'
-                          : 'var(--text-secondary)',
-                    }}
-                  >
-                    {tile.label}
-                  </span>
-                  <span
-                    style={{
-                      fontFamily: 'var(--font-display)',
-                      fontSize: 19,
-                      fontWeight: 800,
-                      letterSpacing: '-0.02em',
-                      color: tile.color,
-                      lineHeight: 1.1,
-                    }}
-                  >
-                    {tile.value}
-                  </span>
-                </button>
-              ))}
-            </div>
-
-            {activeMetricExplain && (
-              <div
-                style={{
-                  marginTop: 8,
-                  paddingTop: 7,
-                  paddingLeft: 8,
-                  paddingRight: 8,
-                  borderTop: '1px solid rgba(255,255,255,0.07)',
-                  fontSize: 11,
-                  color: 'var(--text-secondary)',
-                  textAlign: 'center',
-                }}
-              >
-                {metricExplainCopy[activeMetricExplain]}
-              </div>
-            )}
-          </div>
+          {!scorecardAboveControls && efficiencyScorecard}
 
           {/* Automated View-Aware Scouting Summary */}
           {insightsCard}

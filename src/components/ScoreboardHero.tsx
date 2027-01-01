@@ -1,3 +1,4 @@
+import { Tv } from 'lucide-react';
 import {
   formatDateTimeBadge,
   formatPeriodShort,
@@ -5,21 +6,69 @@ import {
   isGameLive,
   normalizeTeamGlowColor,
 } from '../api';
-import type { FixtureDetailData, StandingRow } from '../types';
+import type { FixtureDetailData, FixtureSummary, StandingRow } from '../types';
 
 interface ScoreboardHeroProps {
-  detail: FixtureDetailData;
+  detail?: FixtureDetailData | null;
+  summary?: FixtureSummary | null;
+  leagueName?: string;
   standingsByEntity: Record<string, StandingRow>;
   onOpenTeam: (entityId: string) => void;
 }
 
-export function ScoreboardHero({ detail, standingsByEntity, onOpenTeam }: ScoreboardHeroProps) {
-  const { fixture, periodData = [], banner } = detail;
-  const home = fixture.competitors.find((c) => c.isHome) || fixture.competitors[0];
-  const away = fixture.competitors.find((c) => !c.isHome) || fixture.competitors[1];
+export function ScoreboardHero({
+  detail,
+  summary,
+  leagueName,
+  standingsByEntity,
+  onOpenTeam,
+}: ScoreboardHeroProps) {
+  const source = detail?.fixture || summary;
 
-  const finished = isGameFinished(fixture.status);
-  const live = isGameLive(fixture.status);
+  if (!source) {
+    return (
+      <section className="hero-wrap" aria-busy="true" aria-label="Loading scoreboard">
+        <div className="hero-content">
+          <div className="hero-league-line">
+            <span className="skeleton" style={{ width: 168, height: 12, borderRadius: 4 }} />
+          </div>
+          <div className="hero-grid">
+            <div className="hero-team-side home">
+              <div className="hero-team-badge">
+                <span className="skeleton" style={{ width: 44, height: 44, borderRadius: 999 }} />
+                <span className="skeleton" style={{ width: 32, height: 12, borderRadius: 4 }} />
+              </div>
+              <span className="skeleton" style={{ width: 44, height: 34, borderRadius: 6 }} />
+            </div>
+            <div className="hero-center">
+              <span className="skeleton" style={{ width: 42, height: 14, borderRadius: 4 }} />
+              <span className="skeleton" style={{ width: 38, height: 11, borderRadius: 4, marginTop: 4 }} />
+            </div>
+            <div className="hero-team-side away">
+              <div className="hero-team-badge">
+                <span className="skeleton" style={{ width: 44, height: 44, borderRadius: 999 }} />
+                <span className="skeleton" style={{ width: 32, height: 12, borderRadius: 4 }} />
+              </div>
+              <span className="skeleton" style={{ width: 44, height: 34, borderRadius: 6 }} />
+            </div>
+          </div>
+          <div className="hero-quarters">
+            {Array.from({ length: 4 }).map((_, i) => (
+              <span key={i} className="skeleton" style={{ width: 58, height: 19, borderRadius: 6 }} />
+            ))}
+          </div>
+        </div>
+      </section>
+    );
+  }
+
+  const periodData = detail?.periodData || [];
+  const home = source.competitors.find((c) => c.isHome) || source.competitors[0];
+  const away = source.competitors.find((c) => !c.isHome) || source.competitors[1];
+
+  const statusValue = detail ? detail.fixture.status : summary?.status?.value;
+  const finished = isGameFinished(statusValue);
+  const live = isGameLive(statusValue);
 
   const homeScore = home?.score != null ? Number(home.score) : null;
   const awayScore = away?.score != null ? Number(away.score) : null;
@@ -28,17 +77,32 @@ export function ScoreboardHero({ detail, standingsByEntity, onOpenTeam }: Scoreb
   const homeWinning = hasScores && homeScore > awayScore;
   const awayWinning = hasScores && awayScore > homeScore;
 
-  const homeColor = normalizeTeamGlowColor(home?.colors?.primary, '#991b1b');
-  const awayColor = normalizeTeamGlowColor(away?.colors?.primary, '#1e40af');
+  const homeColor = home?.colors?.primary
+    ? normalizeTeamGlowColor(home.colors.primary, '#272a36')
+    : '#272a36';
+  const awayColor = away?.colors?.primary
+    ? normalizeTeamGlowColor(away.colors.primary, '#272a36')
+    : '#272a36';
 
   const homeStanding = home ? standingsByEntity[home.entityId] : undefined;
   const awayStanding = away ? standingsByEntity[away.entityId] : undefined;
 
-  const { date, time } = formatDateTimeBadge(fixture.startTimeLocal || fixture.startTimeUTC);
+  const { date, time } = formatDateTimeBadge(source.startTimeLocal || source.startTimeUTC);
   const compName =
-    fixture.competitionName || banner?.competition?.name || 'Basketball Austria';
+    detail?.fixture.competitionName ||
+    detail?.banner?.competition?.name ||
+    leagueName ||
+    'Basketball Austria';
 
-  const currentPeriod = periodData.find((p) => p.started && !p.ended) || periodData[periodData.length - 1];
+  const currentPeriod =
+    periodData.find((p) => p.started && !p.ended) || periodData[periodData.length - 1];
+  const showQuarterSkeleton = !detail && (finished || live);
+  const broadcastList = detail?.fixture.broadcasts || summary?.broadcasts || [];
+  const broadcast = !finished
+    ? broadcastList.find((b) => b?.broadcaster && b.broadcaster.trim()) || null
+    : null;
+  const broadcasterName = broadcast?.broadcaster?.trim() || '';
+  const isOrf = /^orf\b/i.test(broadcasterName);
 
   return (
     <section className="hero-wrap">
@@ -52,10 +116,10 @@ export function ScoreboardHero({ detail, standingsByEntity, onOpenTeam }: Scoreb
       <div className="hero-content">
         <div className="hero-league-line">
           <span>{compName}</span>
-          {fixture.venue && (
+          {source.venue && (
             <>
               <span>·</span>
-              <span>{fixture.venue}</span>
+              <span>{source.venue}</span>
             </>
           )}
         </div>
@@ -118,6 +182,26 @@ export function ScoreboardHero({ detail, standingsByEntity, onOpenTeam }: Scoreb
                 <span className="hero-substatus">{date}</span>
               </>
             )}
+            {broadcast &&
+              (broadcast.broadcastURL ? (
+                <a
+                  href={broadcast.broadcastURL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className={`broadcast-badge link hero-broadcast-badge ${isOrf ? 'orf' : ''}`}
+                  title={`Watch on ${broadcasterName}`}
+                >
+                  <Tv size={10} aria-hidden="true" />
+                  {broadcasterName}
+                </a>
+              ) : (
+                <span
+                  className={`broadcast-badge hero-broadcast-badge ${isOrf ? 'orf' : ''}`}
+                >
+                  <Tv size={10} aria-hidden="true" />
+                  {broadcasterName}
+                </span>
+              ))}
           </div>
 
           {/* Away Team (Right) */}
@@ -154,7 +238,7 @@ export function ScoreboardHero({ detail, standingsByEntity, onOpenTeam }: Scoreb
         </div>
 
         {/* Quarter-by-Quarter Strip */}
-        {periodData.length > 0 && home && away && (
+        {periodData.length > 0 && home && away ? (
           <div className="hero-quarters">
             {periodData.map((p) => {
               const hs = p.teamScore?.[home.entityId] ?? 0;
@@ -167,7 +251,17 @@ export function ScoreboardHero({ detail, standingsByEntity, onOpenTeam }: Scoreb
               );
             })}
           </div>
-        )}
+        ) : showQuarterSkeleton ? (
+          <div className="hero-quarters" aria-hidden="true">
+            {Array.from({ length: 4 }).map((_, i) => (
+              <span
+                key={i}
+                className="skeleton"
+                style={{ width: 58, height: 19, borderRadius: 6 }}
+              />
+            ))}
+          </div>
+        ) : null}
       </div>
     </section>
   );

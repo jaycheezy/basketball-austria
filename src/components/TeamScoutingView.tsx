@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
+  ChevronDown,
   Flame,
   Maximize2,
   Sparkles,
@@ -82,7 +83,7 @@ interface ScoutingPlayerEntry {
   playerTrackedGames: number;
 }
 
-type VolumeFilterPreset = 'top5' | '10' | '20' | '35' | 'all';
+const DEFAULT_MIN_FGA = 20;
 
 function bulletDotColor(kind: ShotInsightBullet['kind']): string {
   switch (kind) {
@@ -134,8 +135,8 @@ export function TeamScoutingView({
 
   const [mode, setMode] = useState<ShotPlotMode>(initialMode);
   const [metric, setMetric] = useState<ShotMetric>(initialMetric);
-  const [volumeFilter, setVolumeFilter] = useState<VolumeFilterPreset>('20');
-  const [userPickedFilter, setUserPickedFilter] = useState(false);
+  const [showLowVolume, setShowLowVolume] = useState(false);
+  const [formerExpanded, setFormerExpanded] = useState(false);
   const [modalPlayer, setModalPlayer] = useState<ScoutingModalPlayer | null>(null);
   const [isDesktop, setIsDesktop] = useState<boolean>(() =>
     typeof window !== 'undefined'
@@ -176,7 +177,6 @@ export function TeamScoutingView({
     setStatsData(null);
     setShotsResult(null);
     setModalPlayer(null);
-    setUserPickedFilter(false);
     setProgress({ done: 0, total: 0 });
     setLoadingEntity(true);
     setLoadingShots(true);
@@ -223,15 +223,10 @@ export function TeamScoutingView({
     };
   }, [leagueKey, websiteId, entityId, seasonId, leagueGames, leagueGamesSeasonId]);
 
-  // Auto-calibrate default volume threshold for early-season teams with fewer tracked games
   useEffect(() => {
-    if (!shotsResult || userPickedFilter) return;
-    if (shotsResult.trackedGames > 0 && shotsResult.trackedGames < 8) {
-      setVolumeFilter('10');
-    } else {
-      setVolumeFilter('20');
-    }
-  }, [shotsResult, userPickedFilter]);
+    setShowLowVolume(false);
+    setFormerExpanded(false);
+  }, [entityId, websiteId, seasonId]);
 
   const banner =
     summaryData?.team?.banner ||
@@ -395,16 +390,32 @@ export function TeamScoutingView({
     }));
   }, [summaryData, statsData, shotsResult, rosterById]);
 
-  const minFgaThreshold =
-    volumeFilter === 'top5'
-      ? Infinity
-      : volumeFilter === 'all'
-      ? 1
-      : Number(volumeFilter);
+  const hasRoster = (rosterData?.team?.roster?.players?.rows?.length || 0) > 0;
+
+  const activeRosterPlayers = useMemo(
+    () => (hasRoster ? allTeamPlayers.filter((p) => Boolean(p.roster)) : allTeamPlayers),
+    [allTeamPlayers, hasRoster]
+  );
+
+  const formerRosterPlayers = useMemo(
+    () =>
+      hasRoster
+        ? allTeamPlayers
+            .filter((p) => !p.roster)
+            .sort(
+              (a, b) =>
+                b.shots.length - a.shots.length ||
+                (b.officialPpg ?? -1) - (a.officialPpg ?? -1)
+            )
+        : [],
+    [allTeamPlayers, hasRoster]
+  );
+
+  const minFgaThreshold = DEFAULT_MIN_FGA;
 
   const top5Players = useMemo(
-    () => allTeamPlayers.slice(0, 5),
-    [allTeamPlayers]
+    () => activeRosterPlayers.slice(0, 5),
+    [activeRosterPlayers]
   );
 
   useEffect(() => {
@@ -421,24 +432,31 @@ export function TeamScoutingView({
     });
   }, [onMetaChange, teamName, banner?.color, top5Players, shotsResult]);
 
-  const extraQualifiedPlayers = useMemo(() => {
-    if (volumeFilter === 'top5') return [];
-    return allTeamPlayers
-      .slice(5)
-      .filter((p) => p.shots.length >= minFgaThreshold)
-      .sort(
-        (a, b) =>
-          b.shots.length - a.shots.length ||
-          (b.officialPpg ?? -1) - (a.officialPpg ?? -1)
-      );
-  }, [allTeamPlayers, volumeFilter, minFgaThreshold]);
+  const extraQualifiedPlayers = useMemo(
+    () =>
+      activeRosterPlayers
+        .slice(5)
+        .filter((p) => p.shots.length >= minFgaThreshold)
+        .sort(
+          (a, b) =>
+            b.shots.length - a.shots.length ||
+            (b.officialPpg ?? -1) - (a.officialPpg ?? -1)
+        ),
+    [activeRosterPlayers, minFgaThreshold]
+  );
 
-  const hiddenLowVolumeCount = useMemo(() => {
-    if (volumeFilter === 'all') return 0;
-    return allTeamPlayers
-      .slice(5)
-      .filter((p) => p.shots.length > 0 && p.shots.length < minFgaThreshold).length;
-  }, [allTeamPlayers, volumeFilter, minFgaThreshold]);
+  const lowVolumePlayers = useMemo(
+    () =>
+      activeRosterPlayers
+        .slice(5)
+        .filter((p) => p.shots.length > 0 && p.shots.length < minFgaThreshold)
+        .sort(
+          (a, b) =>
+            b.shots.length - a.shots.length ||
+            (b.officialPpg ?? -1) - (a.officialPpg ?? -1)
+        ),
+    [activeRosterPlayers, minFgaThreshold]
+  );
 
   // Recompute baseline reactively if a matching server snapshot arrives after initial shot load
   const effectiveBaseline = useMemo(() => {
@@ -483,7 +501,7 @@ export function TeamScoutingView({
 
   const teamInsights = useMemo(() => {
     if (!shotsResult?.teamShots.length || !teamSummary) return null;
-    const playerInfos: TeamPlayerVolumeInfo[] = allTeamPlayers
+    const playerInfos: TeamPlayerVolumeInfo[] = activeRosterPlayers
       .filter((p) => p.shots.length > 0)
       .map((p) => {
         const eff = computeShotEfficiencySummary(p.shots, effectiveBaseline);
@@ -499,13 +517,8 @@ export function TeamScoutingView({
         };
       });
 
-    const effectiveThreshold =
-      volumeFilter === 'top5' || volumeFilter === 'all'
-        ? shotsResult.trackedGames < 8
-          ? 10
-          : 20
-        : Number(volumeFilter);
-    const qualifiedExtraCount = allTeamPlayers
+    const effectiveThreshold = DEFAULT_MIN_FGA;
+    const qualifiedExtraCount = activeRosterPlayers
       .slice(5)
       .filter((p) => p.shots.length >= effectiveThreshold).length;
 
@@ -528,11 +541,10 @@ export function TeamScoutingView({
     effectiveBaseline,
     teamSummary,
     teamZoneStats,
-    allTeamPlayers,
+    activeRosterPlayers,
     teamName,
     metric,
     mode,
-    volumeFilter,
     leagueShortName,
   ]);
 
@@ -549,15 +561,10 @@ export function TeamScoutingView({
     ['volume', 'Scoring'],
   ];
 
-  const volumeTabs: Array<[VolumeFilterPreset, string]> = [
-    ['top5', 'Top 5'],
-    ['10', '10+ FGA'],
-    ['20', '20+ FGA'],
-    ['35', '35+ FGA'],
-    ['all', 'All'],
-  ];
-
-  const displayedCount = top5Players.length + extraQualifiedPlayers.length;
+  const displayedCount =
+    top5Players.length +
+    extraQualifiedPlayers.length +
+    (showLowVolume ? lowVolumePlayers.length : 0);
   const compHeaderTag =
     effectiveBaseline.source === 'prior' || !effectiveBaseline.isEmpirical
       ? 'FIBA BASELINE'
@@ -1096,24 +1103,6 @@ export function TeamScoutingView({
                 </div>
               </div>
             )}
-
-            {shotsResult && allTeamPlayers.length > 0 && (
-              <div className="scouting-volume-scroll">
-                {volumeTabs.map(([id, label]) => (
-                  <button
-                    key={id}
-                    type="button"
-                    className={`pill-btn ${volumeFilter === id ? 'active' : ''}`}
-                    onClick={() => {
-                      setUserPickedFilter(true);
-                      setVolumeFilter(id);
-                    }}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-            )}
           </div>
         </div>
 
@@ -1592,12 +1581,7 @@ export function TeamScoutingView({
         {shotsResult && extraQualifiedPlayers.length > 0 && (
           <>
             <div className="scouting-section-label" style={{ paddingTop: 6 }}>
-              <span>
-                Rotation Depth ·{' '}
-                {volumeFilter === 'all'
-                  ? 'All Remaining Shooters'
-                  : `${minFgaThreshold}+ FGA`}
-              </span>
+              <span>Rotation Depth · {minFgaThreshold}+ FGA</span>
               <span>
                 {extraQualifiedPlayers.length}{' '}
                 {extraQualifiedPlayers.length === 1 ? 'player' : 'players'}
@@ -1611,42 +1595,91 @@ export function TeamScoutingView({
           </>
         )}
 
-        {/* Hidden Low-Volume Bench Notice */}
-        {shotsResult && hiddenLowVolumeCount > 0 && (
-          <div
-            className="card"
-            style={{
-              padding: '10px 12px',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 10,
-              fontSize: 12,
-              color: 'var(--text-secondary)',
-            }}
-          >
-            <span>
-              {hiddenLowVolumeCount}{' '}
-              {hiddenLowVolumeCount === 1 ? 'player' : 'players'}{' '}
-              {volumeFilter === 'top5'
-                ? 'outside Top 5 hidden'
-                : `under ${minFgaThreshold} FGA hidden`}
-            </span>
-            <button
-              type="button"
-              onClick={() => {
-                setUserPickedFilter(true);
-                setVolumeFilter('all');
-              }}
+        {/* Low-Volume Active Players (under 20 FGA) */}
+        {shotsResult && lowVolumePlayers.length > 0 && (
+          <>
+            <div
+              className="card"
               style={{
+                padding: '10px 12px',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 10,
                 fontSize: 12,
-                fontWeight: 700,
-                color: '#60a5fa',
-                whiteSpace: 'nowrap',
+                color: 'var(--text-secondary)',
               }}
             >
-              Show all
+              <span>
+                {lowVolumePlayers.length}{' '}
+                {lowVolumePlayers.length === 1 ? 'player' : 'players'} under{' '}
+                {minFgaThreshold} FGA {showLowVolume ? 'shown' : 'hidden'}
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowLowVolume((prev) => !prev)}
+                style={{
+                  fontSize: 12,
+                  fontWeight: 700,
+                  color: '#60a5fa',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {showLowVolume ? 'Hide' : 'Show all'}
+              </button>
+            </div>
+            {showLowVolume && (
+              <div className="scouting-players-grid">
+                {lowVolumePlayers.map((player, idx) =>
+                  renderPlayerCard(player, 6 + extraQualifiedPlayers.length + idx)
+                )}
+              </div>
+            )}
+          </>
+        )}
+
+        {/* Former / No Longer on Roster Section (Collapsed by Default) */}
+        {shotsResult && formerRosterPlayers.length > 0 && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <button
+              type="button"
+              className="card"
+              aria-expanded={formerExpanded}
+              onClick={() => setFormerExpanded((prev) => !prev)}
+              style={{
+                width: '100%',
+                padding: '11px 12px',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 10,
+                fontSize: 12.5,
+                fontWeight: 600,
+                color: 'var(--text-secondary)',
+                textAlign: 'left',
+              }}
+            >
+              <span>
+                No Longer on Roster · {formerRosterPlayers.length}{' '}
+                {formerRosterPlayers.length === 1 ? 'player' : 'players'}
+              </span>
+              <ChevronDown
+                size={15}
+                style={{
+                  flexShrink: 0,
+                  transform: formerExpanded ? 'rotate(180deg)' : 'rotate(0deg)',
+                  transition: 'transform 0.18s ease',
+                }}
+                aria-hidden="true"
+              />
             </button>
+            {formerExpanded && (
+              <div className="scouting-players-grid">
+                {formerRosterPlayers.map((player, idx) =>
+                  renderPlayerCard(player, idx + 1)
+                )}
+              </div>
+            )}
           </div>
         )}
       </div>

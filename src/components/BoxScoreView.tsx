@@ -21,7 +21,6 @@ interface BoxScoreViewProps {
   onOpenTeam: (entityId: string) => void;
 }
 
-type TeamFilter = 'home' | 'away' | 'both';
 type SortDirection = 'desc' | 'asc';
 
 interface ColumnDef {
@@ -180,7 +179,6 @@ function formatPct(made: number, att: number): string {
 }
 
 export function BoxScoreView({ detail, onSelectPlayer, onOpenTeam }: BoxScoreViewProps) {
-  const [teamFilter, setTeamFilter] = useState<TeamFilter>('home');
   const [allStats, setAllStats] = useState(false);
   const [sortKey, setSortKey] = useState<string | null>(null);
   const [sortDir, setSortDir] = useState<SortDirection>('desc');
@@ -241,48 +239,13 @@ export function BoxScoreView({ detail, onSelectPlayer, onOpenTeam }: BoxScoreVie
     );
   }
 
-  const teamsToRender: Array<{ team: Competitor; block: TeamStatisticsBlock }> = [];
-  if (teamFilter === 'home' || teamFilter === 'both') {
-    teamsToRender.push({ team: home, block: statsRoot.home });
-  }
-  if (teamFilter === 'away' || teamFilter === 'both') {
-    teamsToRender.push({ team: away, block: statsRoot.away });
-  }
+  const teamsToRender: Array<{ team: Competitor; block: TeamStatisticsBlock }> = [
+    { team: home, block: statsRoot.home },
+    { team: away, block: statsRoot.away },
+  ];
 
   return (
     <div>
-      {/* Team Switcher */}
-      <div className="team-switch-bar">
-        <button
-          type="button"
-          className={`team-switch-btn ${teamFilter === 'home' ? 'active' : ''}`}
-          onClick={() => setTeamFilter('home')}
-        >
-          {home.logo && <img src={home.logo} alt="" />}
-          <span>{home.code || home.name}</span>
-          {home.score != null && <span style={{ opacity: 0.7 }}>{home.score}</span>}
-        </button>
-
-        <button
-          type="button"
-          className={`team-switch-btn ${teamFilter === 'away' ? 'active' : ''}`}
-          onClick={() => setTeamFilter('away')}
-        >
-          {away.logo && <img src={away.logo} alt="" />}
-          <span>{away.code || away.name}</span>
-          {away.score != null && <span style={{ opacity: 0.7 }}>{away.score}</span>}
-        </button>
-
-        <button
-          type="button"
-          className={`team-switch-btn ${teamFilter === 'both' ? 'active' : ''}`}
-          style={{ flex: '0 0 auto', padding: '7px 14px' }}
-          onClick={() => setTeamFilter('both')}
-        >
-          Both
-        </button>
-      </div>
-
       {teamsToRender.map(({ team, block }, idx) => (
         <TeamBoxTable
           key={team.entityId}

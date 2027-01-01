@@ -1,9 +1,8 @@
-import { Fragment, useEffect, useMemo, useRef } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Check,
   ChevronDown,
   ChevronLeft,
-  Link2,
-  RefreshCw,
 } from 'lucide-react';
 import {
   formatDateTimeBadge,
@@ -11,28 +10,15 @@ import {
   isGameLive,
 } from '../api';
 import { LEAGUES, type LeagueConfig } from '../leagues';
-import type { Competitor, FixtureSummary } from '../types';
-import { ShareButton } from './ShareButton';
-
-interface ActiveFixtureInfo {
-  fixtureId: string;
-  startTimeLocal?: string | null;
-  startTimeUTC?: string | null;
-  competitors: Competitor[];
-}
+import type { FixtureSummary } from '../types';
 
 interface TopHeaderProps {
   league: LeagueConfig;
   onLeagueChange: (key: string) => void;
   games: FixtureSummary[];
   activeFixtureId: string | null;
-  activeDetailFixture?: ActiveFixtureInfo;
-  shareMeta?: { title: string; text: string; url: string };
   onSelectGame: (fixtureId: string) => void;
   onBackToGames: () => void;
-  onOpenUrlModal: () => void;
-  onRefresh: () => void;
-  isRefreshing: boolean;
   showStrip: boolean;
 }
 
@@ -41,27 +27,43 @@ export function TopHeader({
   onLeagueChange,
   games,
   activeFixtureId,
-  activeDetailFixture,
-  shareMeta,
   onSelectGame,
   onBackToGames,
-  onOpenUrlModal,
-  onRefresh,
-  isRefreshing,
   showStrip,
 }: TopHeaderProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const pivotRef = useRef<HTMLButtonElement | null>(null);
+  const leagueMenuRef = useRef<HTMLDivElement | null>(null);
+  const [leagueOpen, setLeagueOpen] = useState(false);
 
-  const activeGame = useMemo(() => {
-    return (
-      games.find((g) => g.fixtureId === activeFixtureId) ||
-      activeDetailFixture ||
-      null
-    );
-  }, [games, activeFixtureId, activeDetailFixture]);
+  const leagueGroups = useMemo(() => {
+    const pro = LEAGUES.filter((l) => l.group === 'Pro & Cup');
+    const youth = LEAGUES.filter((l) => l.group === 'Youth (Nachwuchs)');
+    return [
+      { label: 'Pro & Cup', items: pro },
+      { label: 'Youth (Nachwuchs)', items: youth },
+    ].filter((g) => g.items.length > 0);
+  }, []);
 
-  const otherGames = useMemo(() => {
+  useEffect(() => {
+    if (!leagueOpen) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (leagueMenuRef.current && !leagueMenuRef.current.contains(e.target as Node)) {
+        setLeagueOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setLeagueOpen(false);
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [leagueOpen]);
+
+  const visibleGames = useMemo(() => {
     const idx = games.findIndex((g) => g.fixtureId === activeFixtureId);
     const pivot =
       idx >= 0
@@ -71,37 +73,28 @@ export function TopHeader({
             games.findIndex((g) => !isGameFinished(g.status?.value))
           );
     const start = games.length <= 20 ? 0 : Math.max(0, pivot - 8);
-    const slice = games.length <= 20 ? games : games.slice(start, start + 20);
-    return slice.filter((g) => g.fixtureId !== activeFixtureId);
+    return games.length <= 20 ? games : games.slice(start, start + 20);
   }, [games, activeFixtureId]);
 
-  const activeDateStr = activeGame
-    ? formatDateTimeBadge(activeGame.startTimeLocal || activeGame.startTimeUTC).date
-    : '';
-
-  const firstSiblingSameDateId = useMemo(() => {
-    if (!activeDateStr) return otherGames[0]?.fixtureId;
-    const match = otherGames.find(
-      (g) =>
-        formatDateTimeBadge(g.startTimeLocal || g.startTimeUTC).date ===
-        activeDateStr
+  const scrollTargetId = useMemo(() => {
+    if (visibleGames.some((g) => g.fixtureId === activeFixtureId)) {
+      return activeFixtureId;
+    }
+    return (
+      visibleGames.find((g) => !isGameFinished(g.status?.value))?.fixtureId ||
+      visibleGames[0]?.fixtureId ||
+      null
     );
-    return match?.fixtureId || otherGames[0]?.fixtureId;
-  }, [otherGames, activeDateStr]);
+  }, [visibleGames, activeFixtureId]);
 
   useEffect(() => {
     const container = scrollRef.current;
     const target = pivotRef.current;
     if (!container || !target) return;
-    const prev = target.previousElementSibling as HTMLElement | null;
-    const anchor = prev?.classList.contains('strip-date-tag') ? prev : target;
-    container.scrollTo({ left: Math.max(0, anchor.offsetLeft), behavior: 'auto' });
-  }, [activeFixtureId, otherGames.length]);
-
-  const activeHome =
-    activeGame?.competitors.find((c) => c.isHome) || activeGame?.competitors[0];
-  const activeAway =
-    activeGame?.competitors.find((c) => !c.isHome) || activeGame?.competitors[1];
+    const targetLeft =
+      target.offsetLeft - container.clientWidth / 2 + target.clientWidth / 2;
+    container.scrollTo({ left: Math.max(0, targetLeft), behavior: 'auto' });
+  }, [scrollTargetId, visibleGames.length]);
 
   let lastDateTag = '';
 
@@ -118,133 +111,123 @@ export function TopHeader({
           <ChevronLeft size={20} />
         </button>
 
-        <div className="league-pill-wrap">
-          <select
-            className="league-select"
-            value={league.key}
-            onChange={(e) => onLeagueChange(e.target.value)}
-            aria-label="Select league"
+        <div ref={leagueMenuRef} className="league-pill-wrap">
+          <button
+            type="button"
+            className={`league-trigger ${leagueOpen ? 'open' : ''}`}
+            aria-haspopup="listbox"
+            aria-expanded={leagueOpen}
+            aria-label={`Select league (${league.name})`}
+            onClick={() => setLeagueOpen((prev) => !prev)}
           >
-            {LEAGUES.map((l) => (
-              <option key={l.key} value={l.key}>
-                {l.name}
-              </option>
-            ))}
-          </select>
-          <ChevronDown size={14} className="league-chevron" />
+            <span className="league-trigger-label">{league.name}</span>
+            <ChevronDown
+              size={14}
+              className={`league-chevron ${leagueOpen ? 'open' : ''}`}
+              aria-hidden="true"
+            />
+          </button>
+
+          {leagueOpen && (
+            <div
+              className="league-dropdown-menu"
+              role="listbox"
+              aria-label="Select league"
+            >
+              {leagueGroups.map((group) => (
+                <div key={group.label} className="league-dropdown-group">
+                  <div className="league-dropdown-heading">{group.label}</div>
+                  {group.items.map((l) => {
+                    const isActive = l.key === league.key;
+                    return (
+                      <button
+                        key={l.key}
+                        type="button"
+                        role="option"
+                        aria-selected={isActive}
+                        className={`league-dropdown-item ${isActive ? 'active' : ''}`}
+                        onClick={() => {
+                          setLeagueOpen(false);
+                          if (!isActive) onLeagueChange(l.key);
+                        }}
+                      >
+                        <span className="league-dropdown-badge">{l.shortName}</span>
+                        <span className="league-dropdown-name">{l.name}</span>
+                        <span className="team-dropdown-check" aria-hidden="true">
+                          {isActive && <Check size={14} />}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              ))}
+            </div>
+          )}
         </div>
 
-        <div className="action-group">
-          <button
-            type="button"
-            className="icon-pill-btn"
-            onClick={onOpenUrlModal}
-            aria-label="Paste Basketball Austria URL"
-            title="Load URL"
-          >
-            <Link2 size={16} />
-          </button>
-          <button
-            type="button"
-            className="icon-pill-btn"
-            onClick={onRefresh}
-            aria-label="Refresh game data"
-            title="Refresh"
-          >
-            <RefreshCw size={15} className={isRefreshing ? 'spin' : ''} />
-          </button>
-          <ShareButton
-            compactIconOnly
-            shareTitle={shareMeta?.title}
-            shareText={shareMeta?.text}
-            url={shareMeta?.url}
-          />
-        </div>
+        <div className="top-bar-spacer" aria-hidden="true" />
       </div>
 
-      {showStrip && (activeGame || otherGames.length > 0) && (
+      {showStrip && visibleGames.length > 0 && (
         <div className="game-strip-bar">
-          {activeGame && (
-            <div className="game-chip active" aria-current="true">
-              {activeHome?.logo && (
-                <img
-                  src={activeHome.logo}
-                  alt={activeHome.code || activeHome.name}
-                  className="game-chip-logo"
-                />
-              )}
-              <span className="game-chip-vs">vs</span>
-              {activeAway?.logo && (
-                <img
-                  src={activeAway.logo}
-                  alt={activeAway.code || activeAway.name}
-                  className="game-chip-logo"
-                />
-              )}
-            </div>
-          )}
+          <div className="game-strip-scroll" ref={scrollRef}>
+            {visibleGames.map((g) => {
+              const home = g.competitors.find((c) => c.isHome) || g.competitors[0];
+              const away = g.competitors.find((c) => !c.isHome) || g.competitors[1];
+              const finished = isGameFinished(g.status?.value);
+              const live = isGameLive(g.status?.value);
+              const isActive = g.fixtureId === activeFixtureId;
+              const { date, time } = formatDateTimeBadge(
+                g.startTimeLocal || g.startTimeUTC
+              );
+              const showDateTag = date !== lastDateTag;
+              lastDateTag = date;
 
-          {otherGames.length > 0 && (
-            <div className="game-strip-scroll" ref={scrollRef}>
-              {otherGames.map((g) => {
-                const home = g.competitors.find((c) => c.isHome) || g.competitors[0];
-                const away = g.competitors.find((c) => !c.isHome) || g.competitors[1];
-                const finished = isGameFinished(g.status?.value);
-                const live = isGameLive(g.status?.value);
-                const { date, time } = formatDateTimeBadge(
-                  g.startTimeLocal || g.startTimeUTC
-                );
-                const showDateTag = date !== lastDateTag;
-                lastDateTag = date;
+              const hs = home?.score != null ? Number(home.score) : null;
+              const as = away?.score != null ? Number(away.score) : null;
+              const hasScores = (finished || live) && hs !== null && as !== null;
+              const homeWin = hasScores && hs > as;
+              const awayWin = hasScores && as > hs;
 
-                const hs = home?.score != null ? Number(home.score) : null;
-                const as = away?.score != null ? Number(away.score) : null;
-                const hasScores = (finished || live) && hs !== null && as !== null;
-                const homeWin = hasScores && hs > as;
-                const awayWin = hasScores && as > hs;
+              return (
+                <Fragment key={g.fixtureId}>
+                  {showDateTag && (
+                    <span className="strip-date-tag">{date}</span>
+                  )}
+                  <button
+                    ref={g.fixtureId === scrollTargetId ? pivotRef : null}
+                    type="button"
+                    className={`game-chip-card ${isActive ? 'active' : ''}`}
+                    aria-current={isActive ? 'true' : undefined}
+                    onClick={() => onSelectGame(g.fixtureId)}
+                  >
+                    <div className="chip-teams-col">
+                      <div className={`chip-team-row ${finished && awayWin ? 'dim' : ''}`}>
+                        {home?.logo && (
+                          <img src={home.logo} alt="" className="chip-mini-logo" />
+                        )}
+                        <span className="chip-team-code">{home?.code || 'HOM'}</span>
+                        {hasScores && <span className="chip-team-score">{hs}</span>}
+                      </div>
+                      <div className={`chip-team-row ${finished && homeWin ? 'dim' : ''}`}>
+                        {away?.logo && (
+                          <img src={away.logo} alt="" className="chip-mini-logo" />
+                        )}
+                        <span className="chip-team-code">{away?.code || 'AWY'}</span>
+                        {hasScores && <span className="chip-team-score">{as}</span>}
+                      </div>
+                    </div>
 
-                return (
-                  <Fragment key={g.fixtureId}>
-                    {showDateTag && (
-                      <span className="strip-date-tag">
-                        {league.shortName} {date}:
-                      </span>
-                    )}
-                    <button
-                      ref={g.fixtureId === firstSiblingSameDateId ? pivotRef : null}
-                      type="button"
-                      className="game-chip-card"
-                      onClick={() => onSelectGame(g.fixtureId)}
+                    <div
+                      className={`chip-status-col ${live ? 'live' : ''}`}
                     >
-                      <div className="chip-teams-col">
-                        <div className={`chip-team-row ${finished && awayWin ? 'dim' : ''}`}>
-                          {home?.logo && (
-                            <img src={home.logo} alt="" className="chip-mini-logo" />
-                          )}
-                          <span className="chip-team-code">{home?.code || 'HOM'}</span>
-                          {hasScores && <span className="chip-team-score">{hs}</span>}
-                        </div>
-                        <div className={`chip-team-row ${finished && homeWin ? 'dim' : ''}`}>
-                          {away?.logo && (
-                            <img src={away.logo} alt="" className="chip-mini-logo" />
-                          )}
-                          <span className="chip-team-code">{away?.code || 'AWY'}</span>
-                          {hasScores && <span className="chip-team-score">{as}</span>}
-                        </div>
-                      </div>
-
-                      <div
-                        className="chip-status-col"
-                        style={live ? { color: '#ff5247' } : undefined}
-                      >
-                        {live ? 'LIVE' : finished ? 'Final' : time || date}
-                      </div>
-                    </button>
-                  </Fragment>
-                );
-              })}
-            </div>
-          )}
+                      {live ? 'LIVE' : finished ? 'Final' : time || date}
+                    </div>
+                  </button>
+                </Fragment>
+              );
+            })}
+          </div>
         </div>
       )}
     </header>

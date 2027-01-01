@@ -25,6 +25,20 @@ export function PlayerSheet({
   onClose,
 }: PlayerSheetProps) {
   useEffect(() => {
+    if (!player) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [player, onClose]);
+
+  useEffect(() => {
     if (player && player.participated !== false && !pbpDetail) {
       onEnsurePbp();
     }
@@ -46,27 +60,23 @@ export function PlayerSheet({
   const teamColor = normalizeTeamGlowColor(team?.colors?.primary, '#ef4444');
 
   return (
-    <div className="sheet-backdrop" onClick={onClose}>
-      <div className="sheet-panel" onClick={(e) => e.stopPropagation()}>
-        <div className="sheet-handle" />
-
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 12,
-            marginBottom: 14,
-          }}
-        >
+    <div className="sheet-backdrop player-sheet-backdrop" onClick={onClose}>
+      <div
+        className="sheet-panel player-sheet-panel"
+        role="dialog"
+        aria-modal="true"
+        aria-label={`${player.personName} game stats`}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="player-sheet-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
             {player.personImage ? (
               <img
                 src={player.personImage}
                 alt={player.personName}
                 style={{
-                  width: 56,
-                  height: 56,
+                  width: 52,
+                  height: 52,
                   borderRadius: 999,
                   objectFit: 'cover',
                   background: '#0a0a0d',
@@ -77,14 +87,14 @@ export function PlayerSheet({
             ) : (
               <div
                 style={{
-                  width: 56,
-                  height: 56,
+                  width: 52,
+                  height: 52,
                   borderRadius: 999,
                   background: '#22242c',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  fontSize: 18,
+                  fontSize: 17,
                   fontWeight: 700,
                   flexShrink: 0,
                 }}
@@ -126,7 +136,8 @@ export function PlayerSheet({
           </button>
         </div>
 
-        {/* Season Profile & Game Log CTA */}
+        <div className="player-sheet-body">
+          {/* Season Profile & Game Log CTA */}
         <button
           type="button"
           className="secondary-btn"
@@ -196,6 +207,8 @@ export function PlayerSheet({
                   awayColor={teamColor}
                   showTeamLegend={false}
                   compact={true}
+                  defaultMode="dots"
+                  hideControls={true}
                 />
               ) : (
                 <div
@@ -285,6 +298,7 @@ export function PlayerSheet({
             </div>
           </>
         )}
+        </div>
       </div>
     </div>
   );

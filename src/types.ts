@@ -31,6 +31,12 @@ export interface Competitor {
   };
 }
 
+export interface FixtureBroadcast {
+  broadcaster?: string | null;
+  broadcastURL?: string | null;
+  startTimeLocal?: string | null;
+}
+
 export interface FixtureSummary {
   fixtureId: string;
   name?: string | null;
@@ -48,6 +54,7 @@ export interface FixtureSummary {
   venue?: string | null;
   venueId?: string | null;
   competitors: Competitor[];
+  broadcasts?: FixtureBroadcast[];
   link?: string | null;
 }
 
@@ -191,6 +198,7 @@ export interface FixtureDetailData {
     venue?: string | null;
     attendance?: number | null;
     competitors: Competitor[];
+    broadcasts?: FixtureBroadcast[];
     profile?: {
       numberOfPeriods?: number;
       periodLength?: number;

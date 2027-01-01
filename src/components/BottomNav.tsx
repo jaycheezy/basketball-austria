@@ -1,4 +1,4 @@
-import { Award, BarChart3, CalendarDays, Link2, Trophy } from 'lucide-react';
+import { Award, BarChart3, CalendarDays, Trophy } from 'lucide-react';
 
 export type MainScreen =
   | 'games'
@@ -13,13 +13,11 @@ export type MainScreen =
 interface BottomNavProps {
   screen: MainScreen;
   onChangeScreen: (screen: MainScreen) => void;
-  onOpenUrlModal: () => void;
 }
 
 export function BottomNav({
   screen,
   onChangeScreen,
-  onOpenUrlModal,
 }: BottomNavProps) {
   return (
     <div className="bottom-nav-wrap">
@@ -58,15 +56,6 @@ export function BottomNav({
         >
           <Award size={18} />
           <span>Leaders</span>
-        </button>
-
-        <button
-          type="button"
-          className="bottom-nav-btn"
-          onClick={onOpenUrlModal}
-        >
-          <Link2 size={18} />
-          <span>URL</span>
         </button>
       </nav>
     </div>

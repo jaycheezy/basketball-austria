@@ -849,7 +849,7 @@ async function buildCardTree(url: URL): Promise<SatoriNode> {
       const tabLabels: Record<string, string> = {
         log: 'Game Log',
         statistics: 'Season Splits',
-        shotchart: 'Shot Heatzone',
+        shotchart: 'Shooting Efficiency',
       };
       const avgOrder = ['pointsPerGame', 'reboundsPerGame', 'assistsPerGame'];
       const avgs = [...(person.averages || [])]
@@ -1002,7 +1002,7 @@ async function buildCardTree(url: URL): Promise<SatoriNode> {
           type: 'div',
           props: {
             style: { width: '100%', display: 'flex', gap: '12px' },
-            children: ['Game Log', 'Season Splits', 'Court Shot Heatzone'].map((t) => pill(t)),
+            children: ['Game Log', 'Season Splits', 'Shooting Efficiency'].map((t) => pill(t)),
           },
         },
       });

@@ -40,7 +40,7 @@ const TEAM_TAB_LABEL: Record<TeamTab, string> = {
 const PERSON_TAB_LABEL: Record<PersonTab, string> = {
   log: 'Game Log',
   statistics: 'Season Splits',
-  shotchart: 'Shot Heatzone',
+  shotchart: 'Shooting Efficiency',
 };
 
 export function buildOgImagePath(route: AppRouteState): string {

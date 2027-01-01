@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, ChevronRight } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowLeft, Check, ChevronDown, ChevronRight } from 'lucide-react';
 import {
+  fetchEntityDetail,
   fetchPersonDetail,
   formatDateTimeBadge,
   formatMinutesCompact,
@@ -19,8 +20,13 @@ import {
   formatBaselineComparatorLabel,
   type LeagueBaselineSnapshot,
 } from '../shotZones';
-import type { FixtureSummary, PersonDetailData, StatHeader } from '../types';
-import { CourtShotPlot } from './CourtShotPlot';
+import type {
+  EntityRosterPlayer,
+  FixtureSummary,
+  PersonDetailData,
+  StatHeader,
+} from '../types';
+import { CourtShotPlot, type ShotMetric } from './CourtShotPlot';
 import { ShareButton } from './ShareButton';
 import { ZoneBreakdownCard } from './ZoneBreakdownCard';
 
@@ -38,7 +44,144 @@ interface PersonDetailViewProps {
   onMetaChange?: (meta: ViewMetaOverride) => void;
   onOpenTeam: (entityId: string) => void;
   onSelectGame: (fixtureId: string) => void;
+  onSwitchPerson?: (personId: string) => void;
   onBack: () => void;
+}
+
+interface PlayerNameDropdownProps {
+  playerName: string;
+  players: EntityRosterPlayer[];
+  activePersonId: string;
+  onSelectPerson: (personId: string) => void;
+}
+
+function PlayerNameDropdown({
+  playerName,
+  players,
+  activePersonId,
+  onSelectPerson,
+}: PlayerNameDropdownProps) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const activeOptionRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    setOpen(false);
+  }, [activePersonId]);
+
+  useEffect(() => {
+    if (!open) return;
+
+    const handlePointerDown = (e: MouseEvent) => {
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+
+    document.addEventListener('mousedown', handlePointerDown);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (open && activeOptionRef.current) {
+      activeOptionRef.current.scrollIntoView({ block: 'nearest' });
+    }
+  }, [open]);
+
+  if (players.length <= 1) {
+    return (
+      <div style={{ fontSize: 20, fontWeight: 800, lineHeight: 1.2 }}>
+        {playerName}
+      </div>
+    );
+  }
+
+  return (
+    <div ref={rootRef} className="team-name-dropdown">
+      <button
+        type="button"
+        className={`team-name-trigger ${open ? 'open' : ''}`}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-label={`Switch player (${playerName})`}
+        onClick={() => setOpen((prev) => !prev)}
+      >
+        <span className="team-name-trigger-text">{playerName}</span>
+        <ChevronDown
+          size={18}
+          className={`team-name-chevron ${open ? 'open' : ''}`}
+          aria-hidden="true"
+        />
+      </button>
+
+      {open && (
+        <div
+          className="team-dropdown-menu"
+          role="listbox"
+          aria-label="Select a teammate"
+        >
+          {players.map((p) => {
+            const isActive = p.id === activePersonId;
+            return (
+              <button
+                key={p.id}
+                ref={isActive ? activeOptionRef : null}
+                type="button"
+                role="option"
+                aria-selected={isActive}
+                className={`team-dropdown-item player-dropdown-item ${isActive ? 'active' : ''}`}
+                onClick={() => {
+                  setOpen(false);
+                  if (!isActive) onSelectPerson(p.id);
+                }}
+              >
+                <span className="team-dropdown-rank">
+                  {p.bib != null && p.bib !== '' ? `#${p.bib}` : ''}
+                </span>
+                {p.imageURL ? (
+                  <img
+                    src={p.imageURL}
+                    alt=""
+                    className="player-dropdown-avatar"
+                  />
+                ) : (
+                  <span className="team-dropdown-logo-fallback">
+                    {p.bib || '?'}
+                  </span>
+                )}
+                <span className="team-dropdown-name">{p.name}</span>
+                <span className="team-dropdown-record player-dropdown-meta">
+                  {p.nationality && (() => {
+                    const flag = getNationalityFlag(p.nationality);
+                    return (
+                      <span
+                        className={flag ? 'player-dropdown-flag' : 'player-dropdown-nat-text'}
+                        title={p.nationality}
+                        aria-label={p.nationality}
+                      >
+                        {flag || p.nationality}
+                      </span>
+                    );
+                  })()}
+                  <span className="player-dropdown-pos">{p.position?.code || ''}</span>
+                </span>
+                <span className="team-dropdown-check" aria-hidden="true">
+                  {isActive && <Check size={14} />}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
 }
 
 function buildStatMap(
@@ -66,6 +209,7 @@ export function PersonDetailView({
   onMetaChange,
   onOpenTeam,
   onSelectGame,
+  onSwitchPerson,
   onBack,
 }: PersonDetailViewProps) {
   const [tab, setTab] = useState<PersonTab>(initialTab);
@@ -74,6 +218,8 @@ export function PersonDetailView({
   const [error, setError] = useState<string | null>(null);
 
   const [seasonShots, setSeasonShots] = useState<SeasonShotsResult | null>(null);
+  const [shotMetric, setShotMetric] = useState<ShotMetric>('vsAvg');
+  const [rosterCache, setRosterCache] = useState<Record<string, EntityRosterPlayer[]>>({});
   const [shotsLoading, setShotsLoading] = useState(false);
   const [shotsProgress, setShotsProgress] = useState<{ done: number; total: number }>({
     done: 0,
@@ -132,6 +278,30 @@ export function PersonDetailView({
     cache.statistics;
   const person = activeData?.person;
   const teamColor = normalizeTeamGlowColor(person?.colors?.primary, '#ef4444');
+  const rosterKey = person?.teamId ? `${websiteId}:${seasonId || ''}:${person.teamId}` : '';
+
+  useEffect(() => {
+    if (!person?.teamId || !rosterKey || rosterCache[rosterKey]) return;
+    let active = true;
+    fetchEntityDetail(websiteId, person.teamId, seasonId, 'roster')
+      .then((data) => {
+        if (!active) return;
+        const rows = [...(data.team?.roster?.players?.rows || [])];
+        rows.sort((a, b) => {
+          const na = a.bib != null && a.bib !== '' ? Number(a.bib) : Number.POSITIVE_INFINITY;
+          const nb = b.bib != null && b.bib !== '' ? Number(b.bib) : Number.POSITIVE_INFINITY;
+          if (!Number.isNaN(na) && !Number.isNaN(nb) && na !== nb) return na - nb;
+          return a.name.localeCompare(b.name);
+        });
+        setRosterCache((prev) => ({ ...prev, [rosterKey]: rows }));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [person?.teamId, rosterKey, rosterCache, websiteId, seasonId]);
+
+  const teammates = rosterKey ? rosterCache[rosterKey] || [] : [];
 
   useEffect(() => {
     if (!person) {
@@ -221,7 +391,7 @@ export function PersonDetailView({
   return (
     <div>
       {/* Player Hero */}
-      <section className="hero-wrap">
+      <section className="hero-wrap team-detail-hero">
         <div
           className="hero-glow"
           style={{
@@ -257,7 +427,14 @@ export function PersonDetailView({
 
           {person && (
             <>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+              <div
+                style={{
+                  position: 'relative',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 14,
+                }}
+              >
                 {person.imageURL ? (
                   <img
                     src={person.imageURL}
@@ -291,38 +468,79 @@ export function PersonDetailView({
                   </div>
                 )}
 
-                <div style={{ minWidth: 0 }}>
-                  <div style={{ fontSize: 20, fontWeight: 800, lineHeight: 1.2 }}>
-                    {person.name}
-                  </div>
-                  {person.teamName && person.teamId && (
-                    <button
-                      type="button"
-                      onClick={() => onOpenTeam(person.teamId!)}
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  {onSwitchPerson && teammates.length > 1 ? (
+                    <PlayerNameDropdown
+                      playerName={person.name}
+                      players={teammates}
+                      activePersonId={personId}
+                      onSelectPerson={onSwitchPerson}
+                    />
+                  ) : (
+                    <div style={{ fontSize: 20, fontWeight: 800, lineHeight: 1.2 }}>
+                      {person.name}
+                    </div>
+                  )}
+                  {(person.bib || (person.teamName && person.teamId)) && (
+                    <div
                       style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: 6,
-                        marginTop: 5,
-                        padding: '3px 9px',
-                        borderRadius: 999,
-                        background: 'rgba(255,255,255,0.09)',
-                        fontSize: 12,
-                        fontWeight: 600,
+                        display: 'flex',
+                        alignItems: 'baseline',
+                        gap: 8,
+                        marginTop: 10,
+                        flexWrap: 'wrap',
                       }}
                     >
-                      {person.teamImage && (
-                        <img
-                          src={person.teamImage}
-                          alt=""
-                          style={{ width: 15, height: 15, objectFit: 'contain' }}
-                        />
+                      {person.bib && (
+                        <span
+                          style={{
+                            fontSize: 13,
+                            fontWeight: 700,
+                            lineHeight: 1.25,
+                            color: 'var(--text-secondary)',
+                            fontVariantNumeric: 'tabular-nums',
+                          }}
+                        >
+                          #{person.bib}
+                        </span>
                       )}
-                      <span>
-                        {person.teamName} {person.bib ? `· #${person.bib}` : ''}
-                      </span>
-                      <ChevronRight size={13} color="var(--text-secondary)" />
-                    </button>
+                      {person.teamName && person.teamId && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenTeam(person.teamId!)}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'baseline',
+                            gap: 6,
+                            padding: '3px 9px',
+                            borderRadius: 999,
+                            background: 'rgba(255,255,255,0.09)',
+                            fontSize: 12,
+                            fontWeight: 600,
+                            lineHeight: 1.25,
+                          }}
+                        >
+                          {person.teamImage && (
+                            <img
+                              src={person.teamImage}
+                              alt=""
+                              style={{
+                                width: 15,
+                                height: 15,
+                                objectFit: 'contain',
+                                alignSelf: 'center',
+                              }}
+                            />
+                          )}
+                          <span>{person.teamName}</span>
+                          <ChevronRight
+                            size={13}
+                            color="var(--text-secondary)"
+                            style={{ alignSelf: 'center' }}
+                          />
+                        </button>
+                      )}
+                    </div>
                   )}
                 </div>
               </div>
@@ -431,7 +649,7 @@ export function PersonDetailView({
           className={`tab-btn ${tab === 'shotchart' ? 'active' : ''}`}
           onClick={() => handleSelectTab('shotchart')}
         >
-          Shot Heatzone
+          Shooting Efficiency
         </button>
       </div>
 
@@ -449,7 +667,7 @@ export function PersonDetailView({
         </div>
       )}
 
-      {/* Season Shot Heatzone Tab */}
+      {/* Season Shooting Efficiency Tab */}
       {tab === 'shotchart' && (
         <div className="section-stack">
           {((!person && !error) || (shotsLoading && !seasonShots)) ? (
@@ -499,26 +717,15 @@ export function PersonDetailView({
                     gap: 8,
                   }}
                 >
-                  <div>
-                    <div
-                      style={{
-                        color: 'var(--text)',
-                        fontSize: 14,
-                        fontWeight: 800,
-                        letterSpacing: '0.02em',
-                      }}
-                    >
-                      SHOT EFFICIENCY MAP
-                    </div>
-                    <div
-                      style={{
-                        fontSize: 11.5,
-                        color: 'var(--text-secondary)',
-                        marginTop: 2,
-                      }}
-                    >
-                      Season · {formatBaselineComparatorLabel(effectiveBaseline, leagueShortName)}
-                    </div>
+                  <div
+                    style={{
+                      color: 'var(--text)',
+                      fontSize: 14,
+                      fontWeight: 800,
+                      letterSpacing: '0.02em',
+                    }}
+                  >
+                    SHOT EFFICIENCY MAP
                   </div>
                   <span
                     style={{
@@ -546,10 +753,20 @@ export function PersonDetailView({
                   showTeamLegend={false}
                   defaultMode="hex"
                   defaultMetric="vsAvg"
+                  onMetricChange={setShotMetric}
                   leagueBaseline={effectiveBaseline}
                   leagueLabel={leagueShortName}
                   subjectName={person?.name}
                   showEfficiencyAnalytics={true}
+                  hideModeTabs={true}
+                  scorecardAboveControls={true}
+                  controlsSubtitle={`Season · ${
+                    shotMetric === 'vsAvg'
+                      ? formatBaselineComparatorLabel(effectiveBaseline, leagueShortName)
+                      : shotMetric === 'pps'
+                      ? 'Points per shot (PPS)'
+                      : 'Scoring volume'
+                  }`}
                 />
               </div>
 
