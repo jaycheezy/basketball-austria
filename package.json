@@ -9,12 +9,19 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@fontsource/inter": "^6.0.2",
+    "@netlify/blobs": "^11.1.15",
+    "@resvg/resvg-wasm": "^2.6.2",
     "lucide-react": "^0.511.0",
     "pako": "^2.1.0",
     "react": "^19.1.0",
-    "react-dom": "^19.1.0"
+    "react-dom": "^19.1.0",
+    "satori": "^0.67.2"
   },
   "devDependencies": {
+    "@netlify/edge-functions": "^5.1.1",
+    "@netlify/functions": "^7.1.1",
+    "@types/node": "^26.6.12",
     "@types/pako": "^2.0.3",
     "@types/react": "^19.1.2",
     "@types/react-dom": "^19.1.2",

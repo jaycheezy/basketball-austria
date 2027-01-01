@@ -1,28 +1,37 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ArrowLeft, ChevronRight } from 'lucide-react';
 import {
   fetchPersonDetail,
   formatDateTimeBadge,
   formatMinutesCompact,
   formatMinutesExact,
+  getNationalityFlag,
   normalizeTeamGlowColor,
 } from '../api';
+import type { ViewMetaOverride } from '../metadata';
+import type { PersonTab } from '../routing';
 import { loadPlayerSeasonShots, type SeasonShotsResult } from '../seasonShots';
-import { aggregateZones } from '../shotZones';
+import type { LeagueBaselineSnapshot } from '../shotZones';
 import type { FixtureSummary, PersonDetailData, StatHeader } from '../types';
 import { CourtShotPlot } from './CourtShotPlot';
+import { ShareButton } from './ShareButton';
+import { ZoneBreakdownCard } from './ZoneBreakdownCard';
 
 interface PersonDetailViewProps {
+  leagueKey?: string;
   websiteId: string;
   personId: string;
   seasonId?: string;
+  leagueShortName?: string;
   games: FixtureSummary[];
+  serverBaselineSnapshot?: LeagueBaselineSnapshot | null;
+  initialTab?: PersonTab;
+  onTabChange?: (tab: PersonTab) => void;
+  onMetaChange?: (meta: ViewMetaOverride) => void;
   onOpenTeam: (entityId: string) => void;
   onSelectGame: (fixtureId: string) => void;
   onBack: () => void;
 }
-
-type PersonTab = 'log' | 'statistics' | 'shotchart';
 
 function buildStatMap(
   headers: StatHeader[],
@@ -36,15 +45,21 @@ function buildStatMap(
 }
 
 export function PersonDetailView({
+  leagueKey,
   websiteId,
   personId,
   seasonId,
+  leagueShortName,
   games,
+  serverBaselineSnapshot,
+  initialTab = 'log',
+  onTabChange,
+  onMetaChange,
   onOpenTeam,
   onSelectGame,
   onBack,
 }: PersonDetailViewProps) {
-  const [tab, setTab] = useState<PersonTab>('log');
+  const [tab, setTab] = useState<PersonTab>(initialTab);
   const [cache, setCache] = useState<Partial<Record<'log' | 'statistics', PersonDetailData>>>({});
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -58,9 +73,19 @@ export function PersonDetailView({
 
   useEffect(() => {
     setCache({});
-    setTab('log');
+    setTab(initialTab);
     setSeasonShots(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [personId, websiteId, seasonId]);
+
+  useEffect(() => {
+    setTab(initialTab);
+  }, [initialTab]);
+
+  const handleSelectTab = (next: PersonTab) => {
+    setTab(next);
+    onTabChange?.(next);
+  };
 
   useEffect(() => {
     if (tab !== 'log' && tab !== 'statistics') return;
@@ -93,15 +118,49 @@ export function PersonDetailView({
   const teamColor = normalizeTeamGlowColor(person?.colors?.primary, '#ef4444');
 
   useEffect(() => {
+    if (!person) {
+      onMetaChange?.({});
+      return;
+    }
+    const avgOrder = ['pointsPerGame', 'reboundsPerGame', 'assistsPerGame'];
+    const avgSummary = person.averages?.length
+      ? [...person.averages]
+          .sort((a, b) => {
+            const ia = avgOrder.indexOf(a.key);
+            const ib = avgOrder.indexOf(b.key);
+            return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+          })
+          .slice(0, 3)
+          .map((a) => `${typeof a.value === 'number' ? a.value.toFixed(1) : a.value} ${a.name}`)
+          .join(' · ')
+      : '';
+    const subtitle = [person.bib ? `#${person.bib}` : '', person.teamName || '']
+      .filter(Boolean)
+      .join(' · ');
+    onMetaChange?.({
+      personName: person.name,
+      subtitle: subtitle || undefined,
+      description: avgSummary
+        ? `${person.name}${subtitle ? ` (${subtitle})` : ''} — ${avgSummary}. Game log, season splits, and court shot heatzones.`
+        : undefined,
+      accentColor: person.colors?.primary
+        ? normalizeTeamGlowColor(person.colors.primary, '#0a0a0c')
+        : undefined,
+    });
+  }, [person, onMetaChange]);
+
+  useEffect(() => {
     if (tab !== 'shotchart' || seasonShots || !person) return;
     const signal = { cancelled: false };
     setShotsLoading(true);
     loadPlayerSeasonShots({
+      leagueKey,
       websiteId,
       personId,
       teamId: person.teamId,
       seasonId,
       leagueGames: games,
+      serverBaselineSnapshot,
       onProgress: (done, total) => {
         if (!signal.cancelled) setShotsProgress({ done, total });
       },
@@ -117,15 +176,6 @@ export function PersonDetailView({
       signal.cancelled = true;
     };
   }, [tab, seasonShots, person, websiteId, personId, seasonId, games]);
-
-  const topZones = useMemo(() => {
-    if (!seasonShots?.shots.length) return [];
-    const zs = aggregateZones(seasonShots.shots).filter((z) => z.attempts > 0);
-    const totalPts = Math.max(1, zs.reduce((acc, z) => acc + z.points, 0));
-    return zs
-      .sort((a, b) => b.points - a.points || b.attempts - a.attempts)
-      .map((z) => ({ ...z, share: (z.points / totalPts) * 100 }));
-  }, [seasonShots]);
 
   const log = cache.log?.log;
   const stats = cache.statistics?.statistics;
@@ -150,7 +200,14 @@ export function PersonDetailView({
           }}
         />
         <div className="hero-content" style={{ paddingBottom: 14 }}>
-          <div style={{ marginBottom: 10 }}>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              marginBottom: 10,
+            }}
+          >
             <button
               type="button"
               onClick={onBack}
@@ -165,6 +222,8 @@ export function PersonDetailView({
             >
               <ArrowLeft size={15} /> Back
             </button>
+
+            <ShareButton />
           </div>
 
           {person && (
@@ -266,6 +325,8 @@ export function PersonDetailView({
                           ? `${i.value} cm`
                           : i.key === 'age'
                           ? `Age ${i.value}`
+                          : i.key === 'nationality'
+                          ? `${getNationalityFlag(String(i.value))} ${String(i.value)}`.trim()
                           : String(i.value)}
                       </span>
                     ))}
@@ -325,21 +386,21 @@ export function PersonDetailView({
         <button
           type="button"
           className={`tab-btn ${tab === 'log' ? 'active' : ''}`}
-          onClick={() => setTab('log')}
+          onClick={() => handleSelectTab('log')}
         >
           Game Log
         </button>
         <button
           type="button"
           className={`tab-btn ${tab === 'statistics' ? 'active' : ''}`}
-          onClick={() => setTab('statistics')}
+          onClick={() => handleSelectTab('statistics')}
         >
           Season Splits
         </button>
         <button
           type="button"
           className={`tab-btn ${tab === 'shotchart' ? 'active' : ''}`}
-          onClick={() => setTab('shotchart')}
+          onClick={() => handleSelectTab('shotchart')}
         >
           Shot Heatzone
         </button>
@@ -401,17 +462,45 @@ export function PersonDetailView({
                   style={{
                     display: 'flex',
                     justifyContent: 'space-between',
-                    alignItems: 'center',
-                    marginBottom: 10,
-                    fontSize: 12,
-                    color: 'var(--text-secondary)',
+                    alignItems: 'flex-start',
+                    marginBottom: 11,
+                    gap: 8,
                   }}
                 >
-                  <strong style={{ color: 'var(--text)', fontSize: 13 }}>
-                    Season Shot Map
-                  </strong>
-                  <span>
-                    {seasonShots.shots.length} shots · {seasonShots.trackedGames} games
+                  <div>
+                    <div
+                      style={{
+                        color: 'var(--text)',
+                        fontSize: 14,
+                        fontWeight: 800,
+                        letterSpacing: '0.02em',
+                      }}
+                    >
+                      SHOT EFFICIENCY MAP
+                    </div>
+                    <div
+                      style={{
+                        fontSize: 11.5,
+                        color: 'var(--text-secondary)',
+                        marginTop: 2,
+                      }}
+                    >
+                      Season · vs {leagueShortName || 'League'} Avg
+                      {seasonShots.leagueBaseline.isEmpirical
+                        ? ` (${seasonShots.leagueBaseline.sampleShots.toLocaleString()} shots)`
+                        : ''}
+                    </div>
+                  </div>
+                  <span
+                    style={{
+                      fontSize: 11.5,
+                      color: 'var(--text-secondary)',
+                      whiteSpace: 'nowrap',
+                      fontVariantNumeric: 'tabular-nums',
+                      marginTop: 2,
+                    }}
+                  >
+                    {seasonShots.shots.length} FGA · {seasonShots.trackedGames}G
                   </span>
                 </div>
 
@@ -420,55 +509,20 @@ export function PersonDetailView({
                   homeColor={teamColor}
                   awayColor={teamColor}
                   showTeamLegend={false}
-                  defaultMode="zones"
+                  defaultMode="hex"
+                  defaultMetric="vsAvg"
+                  leagueBaseline={seasonShots.leagueBaseline}
+                  leagueLabel={leagueShortName}
+                  subjectName={person?.name}
+                  showEfficiencyAnalytics={true}
                 />
               </div>
 
-              {topZones.length > 0 && (
-                <div className="card">
-                  <h3 className="card-title">Scoring Breakdown by Court Zone</h3>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
-                    {topZones.map((z) => (
-                      <div key={z.zone.id}>
-                        <div
-                          style={{
-                            display: 'flex',
-                            justifyContent: 'space-between',
-                            fontSize: 12.5,
-                            marginBottom: 4,
-                            fontVariantNumeric: 'tabular-nums',
-                          }}
-                        >
-                          <span style={{ fontWeight: 600 }}>{z.zone.label}</span>
-                          <span>
-                            <strong>{z.points} PTS</strong>{' '}
-                            <span style={{ color: 'var(--text-secondary)' }}>
-                              ({z.made}-{z.attempts} · {z.pct.toFixed(1)}%)
-                            </span>
-                          </span>
-                        </div>
-                        <div
-                          style={{
-                            height: 5,
-                            borderRadius: 99,
-                            background: 'rgba(255,255,255,0.07)',
-                            overflow: 'hidden',
-                          }}
-                        >
-                          <div
-                            style={{
-                              height: '100%',
-                              width: `${Math.max(3, z.share)}%`,
-                              background: teamColor,
-                              borderRadius: 99,
-                            }}
-                          />
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
+              <ZoneBreakdownCard
+                shots={seasonShots.shots}
+                leagueBaseline={seasonShots.leagueBaseline}
+                accentColor={teamColor}
+              />
             </>
           ) : (
             <div className="card" style={{ textAlign: 'center', color: 'var(--text-secondary)' }}>

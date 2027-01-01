@@ -26,14 +26,53 @@ export type ZoneId =
   | 'three_top'
   | 'three_wing_r';
 
+export type ShotDietBucket = 'rim' | 'mid' | 'three';
+
 export interface ZoneDef {
   id: ZoneId;
   label: string;
+  shortLabel: string;
   isThree: boolean;
+  dietBucket: ShotDietBucket;
   baselinePct: number;
   path: string;
   labelX: number;
   labelY: number;
+}
+
+export interface ZoneBaseline {
+  fgPct: number; // 0..100
+  pps: number; // 0..3
+  sampleAttempts: number;
+}
+
+export interface LeagueBaseline {
+  zones: Record<ZoneId, ZoneBaseline>;
+  overallEfgPct: number;
+  overallPps: number;
+  diet: {
+    rimPct: number;
+    midPct: number;
+    threePct: number;
+  };
+  sampleShots: number;
+  isEmpirical: boolean;
+}
+
+/** Compact server-aggregated league zone counts from /api/league-baseline */
+export interface LeagueBaselineSnapshot {
+  version: 1;
+  leagueKey: string;
+  leagueSlug: string;
+  websiteId: string;
+  seasonId: string;
+  updatedAt: string;
+  gamesCount: number;
+  finishedGamesTotal: number;
+  totalShots: number;
+  processedFixtureIds: string[];
+  zones: Record<ZoneId, [number, number]>;
+  byTeam: Record<string, Record<ZoneId, [number, number]>>;
 }
 
 export interface ZoneStats {
@@ -42,6 +81,35 @@ export interface ZoneStats {
   made: number;
   points: number;
   pct: number;
+  pps: number;
+  baselinePct: number;
+  baselinePps: number;
+  relPct: number; // pct - baselinePct
+  relPps: number; // pps - baselinePps
+}
+
+export interface ShotDietSplit {
+  rimPct: number;
+  midPct: number;
+  threePct: number;
+  rimAtt: number;
+  midAtt: number;
+  threeAtt: number;
+  totalAtt: number;
+}
+
+export interface ShotEfficiencySummary {
+  attempts: number;
+  made: number;
+  points: number;
+  fgPct: number;
+  efgPct: number;
+  pps: number;
+  xPps: number;
+  expectedPoints: number;
+  pointsOverExpected: number;
+  relEfgPct: number;
+  diet: ShotDietSplit;
 }
 
 // Note: 'paint' is ordered before 'rim' so SVG renders 'rim' cleanly on top.
@@ -49,7 +117,9 @@ export const FIBA_ZONES: ZoneDef[] = [
   {
     id: 'paint',
     label: 'Paint (Non-RA)',
+    shortLabel: 'Paint',
     isThree: false,
+    dietBucket: 'rim',
     baselinePct: 43,
     path: 'M 50.5 1 L 99.5 1 L 99.5 58 L 50.5 58 Z',
     labelX: 75,
@@ -58,7 +128,9 @@ export const FIBA_ZONES: ZoneDef[] = [
   {
     id: 'rim',
     label: 'Restricted Area',
+    shortLabel: 'Rim',
     isThree: false,
+    dietBucket: 'rim',
     baselinePct: 60,
     path: 'M 59 1 L 91 1 A 16 16 0 1 1 59 1 Z',
     labelX: 75,
@@ -67,7 +139,9 @@ export const FIBA_ZONES: ZoneDef[] = [
   {
     id: 'mid_left',
     label: 'Left Mid-Range',
+    shortLabel: 'L Mid',
     isThree: false,
+    dietBucket: 'mid',
     baselinePct: 40,
     path: 'M 9 1 L 50.5 1 L 50.5 58 L 52.54 58 L 43.31 75.35 A 67.5 67.5 0 0 1 9 29.9 Z',
     labelX: 29,
@@ -76,7 +150,9 @@ export const FIBA_ZONES: ZoneDef[] = [
   {
     id: 'mid_center',
     label: 'Center Mid-Range',
+    shortLabel: 'C Mid',
     isThree: false,
+    dietBucket: 'mid',
     baselinePct: 41,
     path: 'M 52.54 58 L 97.46 58 L 106.69 75.35 A 67.5 67.5 0 0 1 43.31 75.35 Z',
     labelX: 75,
@@ -85,7 +161,9 @@ export const FIBA_ZONES: ZoneDef[] = [
   {
     id: 'mid_right',
     label: 'Right Mid-Range',
+    shortLabel: 'R Mid',
     isThree: false,
+    dietBucket: 'mid',
     baselinePct: 40,
     path: 'M 99.5 1 L 141 1 L 141 29.9 A 67.5 67.5 0 0 1 106.69 75.35 L 97.46 58 L 99.5 58 Z',
     labelX: 121,
@@ -94,7 +172,9 @@ export const FIBA_ZONES: ZoneDef[] = [
   {
     id: 'three_corner_l',
     label: 'Left Corner 3',
+    shortLabel: 'L Corner',
     isThree: true,
+    dietBucket: 'three',
     baselinePct: 36,
     path: 'M 1 1 L 9 1 L 9 29.9 L 1 29.9 Z',
     labelX: 5,
@@ -103,7 +183,9 @@ export const FIBA_ZONES: ZoneDef[] = [
   {
     id: 'three_corner_r',
     label: 'Right Corner 3',
+    shortLabel: 'R Corner',
     isThree: true,
+    dietBucket: 'three',
     baselinePct: 36,
     path: 'M 141 1 L 149 1 L 149 29.9 L 141 29.9 Z',
     labelX: 145,
@@ -112,7 +194,9 @@ export const FIBA_ZONES: ZoneDef[] = [
   {
     id: 'three_wing_l',
     label: 'Left Wing 3',
+    shortLabel: 'L Wing 3',
     isThree: true,
+    dietBucket: 'three',
     baselinePct: 34,
     path: 'M 1 29.9 L 9 29.9 A 67.5 67.5 0 0 0 47.55 77.41 L 20.13 139 L 1 139 Z',
     labelX: 23,
@@ -121,7 +205,9 @@ export const FIBA_ZONES: ZoneDef[] = [
   {
     id: 'three_top',
     label: 'Top of Key 3',
+    shortLabel: 'Top 3',
     isThree: true,
+    dietBucket: 'three',
     baselinePct: 34,
     path: 'M 47.55 77.41 A 67.5 67.5 0 0 0 102.45 77.41 L 129.87 139 L 20.13 139 Z',
     labelX: 75,
@@ -130,13 +216,24 @@ export const FIBA_ZONES: ZoneDef[] = [
   {
     id: 'three_wing_r',
     label: 'Right Wing 3',
+    shortLabel: 'R Wing 3',
     isThree: true,
+    dietBucket: 'three',
     baselinePct: 34,
     path: 'M 102.45 77.41 A 67.5 67.5 0 0 0 141 29.9 L 149 29.9 L 149 139 L 129.87 139 Z',
     labelX: 127,
     labelY: 96,
   },
 ];
+
+const ZONE_MAP: Record<ZoneId, ZoneDef> = FIBA_ZONES.reduce((acc, z) => {
+  acc[z.id] = z;
+  return acc;
+}, {} as Record<ZoneId, ZoneDef>);
+
+export function getZoneDef(id: ZoneId): ZoneDef {
+  return ZONE_MAP[id];
+}
 
 export function classifyShotZone(shot: NormalizedShot): ZoneId {
   const dx = shot.svgX - 75;
@@ -160,7 +257,290 @@ export function classifyShotZone(shot: NormalizedShot): ZoneId {
   return 'three_top';
 }
 
-export function aggregateZones(shots: NormalizedShot[]): ZoneStats[] {
+export function createDefaultLeagueBaseline(): LeagueBaseline {
+  const zones = {} as Record<ZoneId, ZoneBaseline>;
+  for (const z of FIBA_ZONES) {
+    const pps = (z.baselinePct / 100) * (z.isThree ? 3 : 2);
+    zones[z.id] = {
+      fgPct: z.baselinePct,
+      pps,
+      sampleAttempts: 0,
+    };
+  }
+  return {
+    zones,
+    overallEfgPct: 50.8,
+    overallPps: 1.016,
+    diet: {
+      rimPct: 45,
+      midPct: 15,
+      threePct: 40,
+    },
+    sampleShots: 0,
+    isEmpirical: false,
+  };
+}
+
+export const DEFAULT_LEAGUE_BASELINE: LeagueBaseline = createDefaultLeagueBaseline();
+
+const SYMMETRIC_ZONE_PAIR: Partial<Record<ZoneId, ZoneId>> = {
+  mid_left: 'mid_right',
+  mid_right: 'mid_left',
+  three_corner_l: 'three_corner_r',
+  three_corner_r: 'three_corner_l',
+  three_wing_l: 'three_wing_r',
+  three_wing_r: 'three_wing_l',
+};
+
+/**
+ * Blend empirical league shots (from cached season PBP games) with FIBA priors via
+ * empirical Bayes shrinkage. Mirrors left/right zone pairs so symmetric court areas
+ * share an identical benchmark, and optionally excludes the active team's own shots
+ * so a single team's cold/hot streak never distorts its own league baseline.
+ */
+export function buildLeagueBaseline(
+  leagueShots: NormalizedShot[],
+  options?: { excludeEntityId?: string }
+): LeagueBaseline {
+  if (!leagueShots.length) return DEFAULT_LEAGUE_BASELINE;
+
+  let sample = leagueShots;
+  if (options?.excludeEntityId) {
+    const others = leagueShots.filter(
+      (s) => s.entityId !== options.excludeEntityId
+    );
+    if (others.length >= 120) {
+      sample = others;
+    }
+  }
+
+  const zoneCounts = new Map<ZoneId, { att: number; made: number }>();
+  for (const z of FIBA_ZONES) {
+    zoneCounts.set(z.id, { att: 0, made: 0 });
+  }
+
+  let totalPts = 0;
+  let rimAtt = 0;
+  let midAtt = 0;
+
+  for (const s of sample) {
+    const zid = classifyShotZone(s);
+    const zdef = ZONE_MAP[zid];
+    const bucket = zoneCounts.get(zid)!;
+    bucket.att += 1;
+    if (s.made) {
+      bucket.made += 1;
+      totalPts += s.isThree ? 3 : 2;
+    }
+    if (zdef.dietBucket === 'rim') rimAtt += 1;
+    else if (zdef.dietBucket === 'mid') midAtt += 1;
+  }
+
+  return buildBaselineFromZoneCounts(zoneCounts, totalPts, rimAtt, midAtt, sample.length);
+}
+
+function buildBaselineFromZoneCounts(
+  zoneCounts: Map<ZoneId, { att: number; made: number }>,
+  totalPts: number,
+  rimAtt: number,
+  midAtt: number,
+  n: number
+): LeagueBaseline {
+  if (n <= 0) return DEFAULT_LEAGUE_BASELINE;
+
+  const ZONE_PRIOR_WEIGHT = 100;
+  const zones = {} as Record<ZoneId, ZoneBaseline>;
+  for (const z of FIBA_ZONES) {
+    const own = zoneCounts.get(z.id)!;
+    const mirrorId = SYMMETRIC_ZONE_PAIR[z.id];
+    const mirror = mirrorId ? zoneCounts.get(mirrorId)! : null;
+    const pooledAtt = own.att + (mirror ? mirror.att : 0);
+    const pooledMade = own.made + (mirror ? mirror.made : 0);
+
+    const blendedFrac =
+      (pooledMade + ZONE_PRIOR_WEIGHT * (z.baselinePct / 100)) /
+      (pooledAtt + ZONE_PRIOR_WEIGHT);
+    const fgPct = blendedFrac * 100;
+    zones[z.id] = {
+      fgPct,
+      pps: blendedFrac * (z.isThree ? 3 : 2),
+      sampleAttempts: pooledAtt,
+    };
+  }
+
+  const GLOBAL_PRIOR_WEIGHT = 180;
+  const overallPps =
+    (totalPts + GLOBAL_PRIOR_WEIGHT * DEFAULT_LEAGUE_BASELINE.overallPps) /
+    (n + GLOBAL_PRIOR_WEIGHT);
+  const overallEfgPct = overallPps * 50;
+
+  const DIET_PRIOR_WEIGHT = 180;
+  const denom = n + DIET_PRIOR_WEIGHT;
+  const rimPct =
+    ((rimAtt + DIET_PRIOR_WEIGHT * (DEFAULT_LEAGUE_BASELINE.diet.rimPct / 100)) /
+      denom) *
+    100;
+  const midPct =
+    ((midAtt + DIET_PRIOR_WEIGHT * (DEFAULT_LEAGUE_BASELINE.diet.midPct / 100)) /
+      denom) *
+    100;
+  const threePct = Math.max(0, 100 - rimPct - midPct);
+
+  return {
+    zones,
+    overallEfgPct,
+    overallPps,
+    diet: {
+      rimPct,
+      midPct,
+      threePct,
+    },
+    sampleShots: n,
+    isEmpirical: n >= 120,
+  };
+}
+
+/**
+ * Builds a symmetric LeagueBaseline directly from a server-aggregated /api/league-baseline
+ * snapshot, subtracting `excludeEntityId` in O(1) so a team's own shots never pollute its
+ * benchmark, and folding in any locally loaded shots from games not yet in the snapshot.
+ */
+export function buildLeagueBaselineFromSnapshot(
+  snapshot: LeagueBaselineSnapshot,
+  options?: {
+    excludeEntityId?: string;
+    extraShots?: NormalizedShot[];
+  }
+): LeagueBaseline {
+  const zoneCounts = new Map<ZoneId, { att: number; made: number }>();
+  const excludeCounts = options?.excludeEntityId
+    ? snapshot.byTeam?.[options.excludeEntityId]
+    : undefined;
+
+  // Check if subtracting target team leaves a healthy league sample
+  let excludedTotalAtt = 0;
+  if (excludeCounts) {
+    for (const z of FIBA_ZONES) {
+      excludedTotalAtt += excludeCounts[z.id]?.[0] ?? 0;
+    }
+  }
+  const applyExclude =
+    excludeCounts != null && snapshot.totalShots - excludedTotalAtt >= 120;
+
+  let totalShots = 0;
+  let totalPts = 0;
+  let rimAtt = 0;
+  let midAtt = 0;
+
+  for (const z of FIBA_ZONES) {
+    const rawPair = snapshot.zones[z.id] || [0, 0];
+    const exPair = applyExclude ? excludeCounts?.[z.id] || [0, 0] : [0, 0];
+    const att = Math.max(0, rawPair[0] - exPair[0]);
+    const made = Math.max(0, Math.min(att, rawPair[1] - exPair[1]));
+    zoneCounts.set(z.id, { att, made });
+
+    totalShots += att;
+    totalPts += made * (z.isThree ? 3 : 2);
+    if (z.dietBucket === 'rim') rimAtt += att;
+    else if (z.dietBucket === 'mid') midAtt += att;
+  }
+
+  // Merge any brand-new local shots from games not yet in snapshot.processedFixtureIds
+  if (options?.extraShots?.length) {
+    for (const s of options.extraShots) {
+      if (options.excludeEntityId && s.entityId === options.excludeEntityId) {
+        continue;
+      }
+      const zid = classifyShotZone(s);
+      const zdef = ZONE_MAP[zid];
+      const bucket = zoneCounts.get(zid)!;
+      bucket.att += 1;
+      totalShots += 1;
+      if (s.made) {
+        bucket.made += 1;
+        totalPts += s.isThree ? 3 : 2;
+      }
+      if (zdef.dietBucket === 'rim') rimAtt += 1;
+      else if (zdef.dietBucket === 'mid') midAtt += 1;
+    }
+  }
+
+  return buildBaselineFromZoneCounts(
+    zoneCounts,
+    totalPts,
+    rimAtt,
+    midAtt,
+    totalShots
+  );
+}
+
+export function computeShotEfficiencySummary(
+  shots: NormalizedShot[],
+  baseline: LeagueBaseline = DEFAULT_LEAGUE_BASELINE
+): ShotEfficiencySummary {
+  const attempts = shots.length;
+  let made = 0;
+  let threeMade = 0;
+  let points = 0;
+  let expectedPoints = 0;
+  let rimAtt = 0;
+  let midAtt = 0;
+  let threeAtt = 0;
+
+  for (const s of shots) {
+    const zid = classifyShotZone(s);
+    const zdef = ZONE_MAP[zid];
+    const zb = baseline.zones[zid];
+    expectedPoints += zb.pps;
+
+    if (s.made) {
+      made += 1;
+      if (s.isThree) {
+        threeMade += 1;
+        points += 3;
+      } else {
+        points += 2;
+      }
+    }
+
+    if (zdef.dietBucket === 'rim') rimAtt += 1;
+    else if (zdef.dietBucket === 'mid') midAtt += 1;
+    else threeAtt += 1;
+  }
+
+  const fgPct = attempts > 0 ? (made / attempts) * 100 : 0;
+  const efgPct = attempts > 0 ? ((made + 0.5 * threeMade) / attempts) * 100 : 0;
+  const pps = attempts > 0 ? points / attempts : 0;
+  const xPps = attempts > 0 ? expectedPoints / attempts : 0;
+  const pointsOverExpected = points - expectedPoints;
+
+  return {
+    attempts,
+    made,
+    points,
+    fgPct,
+    efgPct,
+    pps,
+    xPps,
+    expectedPoints,
+    pointsOverExpected,
+    relEfgPct: efgPct - baseline.overallEfgPct,
+    diet: {
+      rimPct: attempts > 0 ? (rimAtt / attempts) * 100 : 0,
+      midPct: attempts > 0 ? (midAtt / attempts) * 100 : 0,
+      threePct: attempts > 0 ? (threeAtt / attempts) * 100 : 0,
+      rimAtt,
+      midAtt,
+      threeAtt,
+      totalAtt: attempts,
+    },
+  };
+}
+
+export function aggregateZones(
+  shots: NormalizedShot[],
+  baseline: LeagueBaseline = DEFAULT_LEAGUE_BASELINE
+): ZoneStats[] {
   const map = new Map<ZoneId, { attempts: number; made: number; points: number }>();
   for (const z of FIBA_ZONES) {
     map.set(z.id, { attempts: 0, made: 0, points: 0 });
@@ -176,19 +556,71 @@ export function aggregateZones(shots: NormalizedShot[]): ZoneStats[] {
   }
   return FIBA_ZONES.map((zone) => {
     const b = map.get(zone.id)!;
+    const pct = b.attempts > 0 ? (b.made / b.attempts) * 100 : 0;
+    const pps = b.attempts > 0 ? b.points / b.attempts : 0;
+    const zb = baseline.zones[zone.id];
     return {
       zone,
       attempts: b.attempts,
       made: b.made,
       points: b.points,
-      pct: b.attempts > 0 ? (b.made / b.attempts) * 100 : 0,
+      pct,
+      pps,
+      baselinePct: zb.fgPct,
+      baselinePps: zb.pps,
+      relPct: pct - zb.fgPct,
+      relPps: pps - zb.pps,
     };
   });
 }
 
+/**
+ * Smooth diverging thermal RGB for relative efficiency (cold blue -> slate/amber -> blazing red).
+ * Input `t` in [-1, 1] where -1 = very cold (-12%+), 0 = league avg, +1 = blazing hot (+12%+).
+ */
+export function divergingThermalRgb(t: number): [number, number, number] {
+  const c = Math.max(-1, Math.min(1, t));
+  if (c < -0.45) {
+    // Deep blue (#2563eb) -> Cyan-blue (#38bdf8)
+    const k = (c + 1) / 0.55;
+    return [
+      Math.round(37 + k * (56 - 37)),
+      Math.round(99 + k * (189 - 99)),
+      Math.round(235 + k * (248 - 235)),
+    ];
+  }
+  if (c < 0) {
+    // Cyan-blue (#38bdf8) -> Cool neutral amber/slate (#94a3b8 -> warm #eab308 blend)
+    const k = (c + 0.45) / 0.45;
+    return [
+      Math.round(56 + k * (217 - 56)),
+      Math.round(189 + k * (167 - 189)),
+      Math.round(248 + k * (68 - 248)),
+    ];
+  }
+  if (c < 0.48) {
+    // Warm gold (#eab308) -> Bright orange (#f97316)
+    const k = c / 0.48;
+    return [
+      Math.round(234 + k * (249 - 234)),
+      Math.round(179 + k * (115 - 179)),
+      Math.round(24 + k * (22 - 24)),
+    ];
+  }
+  // Bright orange (#f97316) -> Blazing crimson (#ef4444)
+  const k = (c - 0.48) / 0.52;
+  return [
+    Math.round(249 + k * (239 - 249)),
+    Math.round(115 + k * (52 - 115)),
+    Math.round(22 + k * (52 - 22)),
+  ];
+}
+
+export type ShotMetric = 'vsAvg' | 'pps' | 'volume';
+
 export function getZoneFillColor(
   stat: ZoneStats,
-  metric: 'volume' | 'efficiency',
+  metric: ShotMetric,
   maxPoints: number,
   maxAttempts = 1
 ): string {
@@ -204,15 +636,18 @@ export function getZoneFillColor(
     return `rgba(${r}, ${g}, ${b}, ${alpha.toFixed(2)})`;
   }
 
-  // Efficiency (FG%) hue with opacity scaled by relative shot volume
   const volRatio = Math.min(1, stat.attempts / Math.max(1, maxAttempts));
-  const alpha = 0.2 + Math.pow(volRatio, 0.55) * 0.48;
-  const diff = stat.pct - stat.zone.baselinePct;
-  if (diff >= 10) return `rgba(239, 68, 68, ${alpha.toFixed(2)})`;
-  if (diff >= 3) return `rgba(249, 115, 22, ${alpha.toFixed(2)})`;
-  if (diff >= -5) return `rgba(245, 158, 11, ${alpha.toFixed(2)})`;
-  if (diff >= -12) return `rgba(56, 189, 248, ${alpha.toFixed(2)})`;
-  return `rgba(59, 130, 246, ${alpha.toFixed(2)})`;
+  const alpha = 0.22 + Math.pow(volRatio, 0.52) * 0.5;
+
+  // Shrink small-sample zones slightly toward neutral so 1/1 doesn't overwhelm color scale
+  const shrink = stat.attempts / (stat.attempts + 2.5);
+  const norm =
+    metric === 'pps'
+      ? ((stat.pps - 1.0) / 0.36) * shrink
+      : (stat.relPct / 12) * shrink;
+
+  const [r, g, b] = divergingThermalRgb(norm);
+  return `rgba(${r}, ${g}, ${b}, ${alpha.toFixed(2)})`;
 }
 
 export interface HexBin {
@@ -224,7 +659,15 @@ export interface HexBin {
   points: number;
   threeCount: number;
   pct: number;
+  pps: number;
   baselinePct: number;
+  baselinePps: number;
+  relPct: number;
+  relPps: number;
+  shrunkRelPct: number;
+  shrunkPps: number;
+  dominantZone: ZoneId;
+  dominantZoneLabel: string;
 }
 
 function axialRound(qf: number, rf: number): [number, number] {
@@ -245,7 +688,8 @@ function axialRound(qf: number, rf: number): [number, number] {
 
 export function aggregateHexbins(
   shots: NormalizedShot[],
-  hexRadius = 5.4
+  hexRadius = 4.4,
+  baseline: LeagueBaseline = DEFAULT_LEAGUE_BASELINE
 ): HexBin[] {
   const sqrt3 = Math.sqrt(3);
   const map = new Map<
@@ -257,6 +701,9 @@ export function aggregateHexbins(
       made: number;
       points: number;
       threeCount: number;
+      baselinePctSum: number;
+      baselinePpsSum: number;
+      zoneCounts: Partial<Record<ZoneId, number>>;
     }
   >();
 
@@ -276,10 +723,18 @@ export function aggregateHexbins(
         made: 0,
         points: 0,
         threeCount: 0,
+        baselinePctSum: 0,
+        baselinePpsSum: 0,
+        zoneCounts: {},
       };
       map.set(key, bin);
     }
+    const zid = classifyShotZone(s);
+    const zb = baseline.zones[zid];
     bin.attempts += 1;
+    bin.baselinePctSum += zb.fgPct;
+    bin.baselinePpsSum += zb.pps;
+    bin.zoneCounts[zid] = (bin.zoneCounts[zid] || 0) + 1;
     if (s.isThree) bin.threeCount += 1;
     if (s.made) {
       bin.made += 1;
@@ -287,17 +742,49 @@ export function aggregateHexbins(
     }
   }
 
-  return Array.from(map.entries()).map(([id, b]) => ({
-    id,
-    cx: b.cx,
-    cy: b.cy,
-    attempts: b.attempts,
-    made: b.made,
-    points: b.points,
-    threeCount: b.threeCount,
-    pct: b.attempts > 0 ? (b.made / b.attempts) * 100 : 0,
-    baselinePct: b.threeCount > b.attempts / 2 ? 35 : 50,
-  }));
+  const HEX_SHRINK_K = 2.0;
+
+  return Array.from(map.entries()).map(([id, b]) => {
+    const pct = b.attempts > 0 ? (b.made / b.attempts) * 100 : 0;
+    const pps = b.attempts > 0 ? b.points / b.attempts : 0;
+    const baselinePct = b.attempts > 0 ? b.baselinePctSum / b.attempts : 45;
+    const baselinePps = b.attempts > 0 ? b.baselinePpsSum / b.attempts : 1.0;
+    const relPct = pct - baselinePct;
+    const relPps = pps - baselinePps;
+
+    const shrinkWeight = b.attempts / (b.attempts + HEX_SHRINK_K);
+    const shrunkRelPct = relPct * shrinkWeight;
+    const shrunkPps = baselinePps + relPps * shrinkWeight;
+
+    let dominantZone: ZoneId = 'paint';
+    let bestCount = -1;
+    for (const [zid, cnt] of Object.entries(b.zoneCounts) as Array<[ZoneId, number]>) {
+      if (cnt > bestCount) {
+        bestCount = cnt;
+        dominantZone = zid;
+      }
+    }
+
+    return {
+      id,
+      cx: b.cx,
+      cy: b.cy,
+      attempts: b.attempts,
+      made: b.made,
+      points: b.points,
+      threeCount: b.threeCount,
+      pct,
+      pps,
+      baselinePct,
+      baselinePps,
+      relPct,
+      relPps,
+      shrunkRelPct,
+      shrunkPps,
+      dominantZone,
+      dominantZoneLabel: ZONE_MAP[dominantZone].label,
+    };
+  });
 }
 
 export function hexPolygonPoints(cx: number, cy: number, r: number): string {
@@ -311,22 +798,35 @@ export function hexPolygonPoints(cx: number, cy: number, r: number): string {
 
 export function getHexFillColor(
   bin: HexBin,
-  metric: 'volume' | 'efficiency',
+  metric: ShotMetric,
   maxPoints: number
 ): string {
   if (metric === 'volume') {
-    if (bin.points === 0) return 'rgba(100, 116, 139, 0.35)';
+    if (bin.points === 0) return 'rgba(100, 116, 139, 0.40)';
     const ratio = Math.min(1, bin.points / Math.max(1, maxPoints));
     const r = Math.round(234 + ratio * 12);
     const g = Math.round(165 - ratio * 97);
     const b = Math.round(32 + ratio * 36);
-    return `rgba(${r}, ${g}, ${b}, 0.88)`;
+    return `rgba(${r}, ${g}, ${b}, 0.90)`;
   }
 
-  const diff = bin.pct - bin.baselinePct;
-  if (diff >= 10) return 'rgba(239, 68, 68, 0.90)';
-  if (diff >= 3) return 'rgba(249, 115, 22, 0.86)';
-  if (diff >= -5) return 'rgba(245, 158, 11, 0.82)';
-  if (diff >= -12) return 'rgba(56, 189, 248, 0.82)';
-  return 'rgba(59, 130, 246, 0.86)';
+  const norm =
+    metric === 'pps'
+      ? (bin.shrunkPps - 1.0) / 0.34
+      : bin.shrunkRelPct / 11.5;
+
+  const [r, g, b] = divergingThermalRgb(norm);
+  return `rgba(${r}, ${g}, ${b}, 0.90)`;
+}
+
+export function formatSignedPct(val: number, decimals = 1): string {
+  const rounded = Number(val.toFixed(decimals));
+  if (rounded === 0) return decimals > 0 ? `0.${'0'.repeat(decimals)}%` : '0%';
+  return `${rounded > 0 ? '+' : ''}${rounded.toFixed(decimals)}%`;
+}
+
+export function formatSignedNumber(val: number, decimals = 1): string {
+  const rounded = Number(val.toFixed(decimals));
+  if (rounded === 0) return decimals > 0 ? `0.${'0'.repeat(decimals)}` : '0';
+  return `${rounded > 0 ? '+' : ''}${rounded.toFixed(decimals)}`;
 }

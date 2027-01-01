@@ -1,11 +1,9 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef } from 'react';
 import {
-  Check,
   ChevronDown,
   ChevronLeft,
   Link2,
   RefreshCw,
-  Share2,
 } from 'lucide-react';
 import {
   formatDateTimeBadge,
@@ -14,6 +12,7 @@ import {
 } from '../api';
 import { LEAGUES, type LeagueConfig } from '../leagues';
 import type { Competitor, FixtureSummary } from '../types';
+import { ShareButton } from './ShareButton';
 
 interface ActiveFixtureInfo {
   fixtureId: string;
@@ -28,6 +27,7 @@ interface TopHeaderProps {
   games: FixtureSummary[];
   activeFixtureId: string | null;
   activeDetailFixture?: ActiveFixtureInfo;
+  shareMeta?: { title: string; text: string; url: string };
   onSelectGame: (fixtureId: string) => void;
   onBackToGames: () => void;
   onOpenUrlModal: () => void;
@@ -42,6 +42,7 @@ export function TopHeader({
   games,
   activeFixtureId,
   activeDetailFixture,
+  shareMeta,
   onSelectGame,
   onBackToGames,
   onOpenUrlModal,
@@ -49,7 +50,6 @@ export function TopHeader({
   isRefreshing,
   showStrip,
 }: TopHeaderProps) {
-  const [copied, setCopied] = useState(false);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const pivotRef = useRef<HTMLButtonElement | null>(null);
 
@@ -97,28 +97,6 @@ export function TopHeader({
     const anchor = prev?.classList.contains('strip-date-tag') ? prev : target;
     container.scrollTo({ left: Math.max(0, anchor.offsetLeft), behavior: 'auto' });
   }, [activeFixtureId, otherGames.length]);
-
-  const handleShare = async () => {
-    const shareUrl = window.location.href;
-    try {
-      if (navigator.share) {
-        await navigator.share({
-          title: `${league.shortName} Box Score`,
-          url: shareUrl,
-        });
-        return;
-      }
-    } catch {
-      // User dismissed share or share unavailable; fallback to clipboard
-    }
-    try {
-      await navigator.clipboard.writeText(shareUrl);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1800);
-    } catch {
-      // Ignore clipboard failures
-    }
-  };
 
   const activeHome =
     activeGame?.competitors.find((c) => c.isHome) || activeGame?.competitors[0];
@@ -175,15 +153,12 @@ export function TopHeader({
           >
             <RefreshCw size={15} className={isRefreshing ? 'spin' : ''} />
           </button>
-          <button
-            type="button"
-            className="icon-pill-btn"
-            onClick={handleShare}
-            aria-label="Share link"
-            title="Copy link"
-          >
-            {copied ? <Check size={15} color="#4ade80" /> : <Share2 size={15} />}
-          </button>
+          <ShareButton
+            compactIconOnly
+            shareTitle={shareMeta?.title}
+            shareText={shareMeta?.text}
+            url={shareMeta?.url}
+          />
         </div>
       </div>
 

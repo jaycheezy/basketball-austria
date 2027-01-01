@@ -390,3 +390,102 @@ export function normalizeTeamGlowColor(raw?: string | null, fallback = '#b91c1c'
   if (lum < 28) return fallback;
   return `#${clean}`;
 }
+
+let countryLookup: Map<string, string> | null = null;
+
+function getCountryLookup(): Map<string, string> {
+  if (countryLookup) return countryLookup;
+  const map = new Map<string, string>();
+  const skip = new Set(['EU', 'EZ', 'UN', 'XA', 'XB', 'QO', 'ZZ', 'CP', 'DG', 'EA', 'IC', 'TA', 'AC']);
+  try {
+    const formatters = [
+      new Intl.DisplayNames(['de-AT'], { type: 'region' }),
+      new Intl.DisplayNames(['en'], { type: 'region' }),
+    ];
+    for (let a = 65; a <= 90; a++) {
+      for (let b = 65; b <= 90; b++) {
+        const code = String.fromCharCode(a, b);
+        if (skip.has(code)) continue;
+        for (const fmt of formatters) {
+          const name = fmt.of(code);
+          if (name && name !== code) {
+            map.set(name.trim().toLowerCase(), code);
+          }
+        }
+      }
+    }
+  } catch {
+    // Fallback to aliases below if DisplayNames is unavailable
+  }
+
+  const aliases: Record<string, string> = {
+    usa: 'US',
+    'united states of america': 'US',
+    'vereinigte staaten von amerika': 'US',
+    österreich: 'AT',
+    austria: 'AT',
+    uk: 'GB',
+    großbritannien: 'GB',
+    england: 'GB',
+    schottland: 'GB',
+    'bosnien-herzegowina': 'BA',
+    'bosnia and herzegovina': 'BA',
+    'tschechische republik': 'CZ',
+    mazedonien: 'MK',
+    russland: 'RU',
+    schweiz: 'CH',
+    switzerland: 'CH',
+    deutschland: 'DE',
+    serbien: 'RS',
+    kroatien: 'HR',
+    slowenien: 'SI',
+    'kap verde': 'CV',
+    elfenbeinküste: 'CI',
+    'côte d’ivoire': 'CI',
+    "cote d'ivoire": 'CI',
+    'dr kongo': 'CD',
+    'demokratische republik kongo': 'CD',
+    südsudan: 'SS',
+  };
+  for (const [k, v] of Object.entries(aliases)) {
+    map.set(k, v);
+  }
+  countryLookup = map;
+  return map;
+}
+
+export function getNationalityFlag(nationality?: string | null): string {
+  if (!nationality) return '';
+  const norm = nationality.trim().toLowerCase();
+  if (!norm) return '';
+  const code =
+    /^[a-z]{2}$/i.test(norm)
+      ? norm.toUpperCase()
+      : getCountryLookup().get(norm);
+  if (!code || code.length !== 2) return '';
+  return String.fromCodePoint(
+    0x1f1e6 + code.charCodeAt(0) - 65,
+    0x1f1e6 + code.charCodeAt(1) - 65
+  );
+}
+
+export function formatPlayerMetaParts(p?: {
+  nationality?: string | null;
+  bib?: string | null;
+  position?: { code?: string; name?: string } | null;
+  height?: number | null;
+  age?: number | null;
+}): string {
+  if (!p) return '';
+  const flag = getNationalityFlag(p.nationality);
+  const details = [
+    p.bib ? `#${p.bib}` : null,
+    p.position?.code || p.position?.name || null,
+    p.height ? `${p.height} cm` : null,
+    p.age ? `${p.age}y` : null,
+  ].filter((x): x is string => Boolean(x));
+
+  if (!flag) return details.join(' · ');
+  if (!details.length) return flag;
+  return `${flag} ${details.join(' · ')}`;
+}

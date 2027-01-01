@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, ChevronRight } from 'lucide-react';
+import { ArrowLeft, ChevronRight, Flame } from 'lucide-react';
 import {
   extractIdFromWidgetLink,
   fetchEntityDetail,
   formatDateTimeBadge,
+  formatPlayerMetaParts,
   formatStatCategoryLabel,
   formatTableStatValue,
   isGameFinished,
@@ -11,30 +12,49 @@ import {
   normalizeTeamGlowColor,
   toSortableStatValue,
 } from '../api';
-import type { EntityDetailData, StandingRow } from '../types';
+import type { ViewMetaOverride } from '../metadata';
+import type { TeamTab } from '../routing';
+import type {
+  EntityDetailData,
+  EntityRosterPlayer,
+  LeagueTeamOption,
+  StandingRow,
+} from '../types';
+import { ShareButton } from './ShareButton';
+import { TeamQuickStrip, TeamSelectPill } from './TeamSwitcher';
 
 interface TeamDetailViewProps {
   websiteId: string;
   entityId: string;
   seasonId?: string;
   standingRow?: StandingRow;
+  leagueTeams?: LeagueTeamOption[];
+  initialTab?: TeamTab;
+  onTabChange?: (tab: TeamTab) => void;
+  onMetaChange?: (meta: ViewMetaOverride) => void;
   onSelectGame: (fixtureId: string) => void;
   onOpenPerson: (personId: string) => void;
+  onOpenScouting: () => void;
+  onSwitchTeam?: (entityId: string) => void;
   onBack: () => void;
 }
-
-type TeamTab = 'summary' | 'roster' | 'fixtures' | 'statistics';
 
 export function TeamDetailView({
   websiteId,
   entityId,
   seasonId,
   standingRow,
+  leagueTeams = [],
+  initialTab = 'summary',
+  onTabChange,
+  onMetaChange,
   onSelectGame,
   onOpenPerson,
+  onOpenScouting,
+  onSwitchTeam,
   onBack,
 }: TeamDetailViewProps) {
-  const [tab, setTab] = useState<TeamTab>('summary');
+  const [tab, setTab] = useState<TeamTab>(initialTab);
   const [cache, setCache] = useState<Partial<Record<TeamTab, EntityDetailData>>>({});
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -44,9 +64,19 @@ export function TeamDetailView({
 
   useEffect(() => {
     setCache({});
-    setTab('summary');
+    setTab(initialTab);
     setStatCatIdx(0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [entityId, websiteId, seasonId]);
+
+  useEffect(() => {
+    setTab(initialTab);
+  }, [initialTab]);
+
+  const handleSelectTab = (next: TeamTab) => {
+    setTab(next);
+    onTabChange?.(next);
+  };
 
   useEffect(() => {
     if (cache[tab]) return;
@@ -70,14 +100,43 @@ export function TeamDetailView({
     };
   }, [websiteId, entityId, seasonId, tab, cache]);
 
+  // Prefetch roster on Overview so Team Leaders rows show #bib, position, and height
+  useEffect(() => {
+    if (tab !== 'summary' || cache.roster) return;
+    let active = true;
+    fetchEntityDetail(websiteId, entityId, seasonId, 'roster')
+      .then((data) => {
+        if (!active) return;
+        setCache((prev) => (prev.roster ? prev : { ...prev, roster: data }));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [tab, websiteId, entityId, seasonId, cache.roster]);
+
   const activeData = cache[tab] || cache.summary || Object.values(cache)[0];
   const banner = activeData?.team?.banner;
   const teamColor = normalizeTeamGlowColor(banner?.color, '#dc2626');
   const teamName = banner?.name || standingRow?.team.name || 'Team';
   const teamLogo = banner?.logoURL || standingRow?.team.logoURL;
 
+  useEffect(() => {
+    onMetaChange?.({
+      entityName: teamName !== 'Team' ? teamName : undefined,
+      accentColor: banner?.color ? normalizeTeamGlowColor(banner.color, '#0a0a0c') : undefined,
+    });
+  }, [onMetaChange, teamName, banner?.color]);
+
   const summary = cache.summary?.team?.summary;
   const roster = cache.roster?.team?.roster;
+  const rosterById = useMemo(() => {
+    const map: Record<string, EntityRosterPlayer> = {};
+    for (const p of roster?.players?.rows || []) {
+      map[p.id] = p;
+    }
+    return map;
+  }, [roster]);
   const fixtures = cache.fixtures?.team?.fixtures || [];
   const statGroups = cache.statistics?.team?.statistics?.personPerformance?.items || [];
   const activeStatGroup = statGroups[statCatIdx] || statGroups[0];
@@ -104,7 +163,14 @@ export function TeamDetailView({
           }}
         />
         <div className="hero-content" style={{ paddingBottom: 14 }}>
-          <div style={{ display: 'flex', alignItems: 'center', marginBottom: 8 }}>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              marginBottom: 8,
+            }}
+          >
             <button
               type="button"
               onClick={onBack}
@@ -119,6 +185,17 @@ export function TeamDetailView({
             >
               <ArrowLeft size={15} /> Back
             </button>
+
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              {onSwitchTeam && leagueTeams.length > 1 && (
+                <TeamSelectPill
+                  teams={leagueTeams}
+                  activeEntityId={entityId}
+                  onSelectTeam={onSwitchTeam}
+                />
+              )}
+              <ShareButton />
+            </div>
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
@@ -160,6 +237,14 @@ export function TeamDetailView({
               )}
             </div>
           </div>
+
+          {onSwitchTeam && leagueTeams.length > 1 && (
+            <TeamQuickStrip
+              teams={leagueTeams}
+              activeEntityId={entityId}
+              onSelectTeam={onSwitchTeam}
+            />
+          )}
         </div>
       </section>
 
@@ -177,7 +262,7 @@ export function TeamDetailView({
             key={id}
             type="button"
             className={`tab-btn ${tab === id ? 'active' : ''}`}
-            onClick={() => setTab(id)}
+            onClick={() => handleSelectTab(id)}
           >
             {label}
           </button>
@@ -202,12 +287,19 @@ export function TeamDetailView({
       {/* Overview Tab */}
       {tab === 'summary' && summary && (
         <div className="section-stack">
-          {(summary.featuredFixtures?.last || summary.featuredFixtures?.next) && (
+          {(summary.featuredFixtures?.previous ||
+            summary.featuredFixtures?.last ||
+            summary.featuredFixtures?.next) && (
             <div className="card">
               <h3 className="card-title">Recent & Next Game</h3>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 {[
-                  { label: 'Last Result', fx: summary.featuredFixtures?.last },
+                  {
+                    label: 'Last Result',
+                    fx:
+                      summary.featuredFixtures?.previous ||
+                      summary.featuredFixtures?.last,
+                  },
                   { label: 'Next Up', fx: summary.featuredFixtures?.next },
                 ]
                   .filter((x) => x.fx && x.fx.fixtureId)
@@ -215,7 +307,13 @@ export function TeamDetailView({
                     if (!fx || !fx.fixtureId) return null;
                     const h = fx.competitors?.home;
                     const a = fx.competitors?.away;
-                    const { date, time } = formatDateTimeBadge(fx.startDateTime);
+                    const { date, time } = formatDateTimeBadge(
+                      fx.startTimeLocal || fx.startTimeUTC || fx.startDateTime
+                    );
+                    const venueName =
+                      typeof fx.venue === 'string'
+                        ? fx.venue
+                        : fx.venue?.name || '';
                     return (
                       <button
                         key={fx.fixtureId}
@@ -225,10 +323,11 @@ export function TeamDetailView({
                         onClick={() => onSelectGame(fx.fixtureId!)}
                       >
                         <div className="game-card-top">
-                          <span>{label}</span>
                           <span>
-                            {date} · {time}
+                            {label} · {date}
+                            {time ? ` · ${time}` : ''}
                           </span>
+                          <span>{venueName}</span>
                         </div>
                         <div
                           style={{
@@ -265,52 +364,138 @@ export function TeamDetailView({
 
           {summary.featuredStatLeaders?.card?.items?.length ? (
             <div className="card">
-              <h3 className="card-title">
-                Team Leaders · {summary.featuredStatLeaders.card.header?.code || 'Scoring'}
-              </h3>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 8,
+                  marginBottom: 12,
+                }}
+              >
+                <h3 className="card-title" style={{ margin: 0 }}>
+                  Team Leaders ·{' '}
+                  {summary.featuredStatLeaders.card.header?.code === 'Punkte pro Spiel'
+                    ? 'Scoring (PPG)'
+                    : summary.featuredStatLeaders.card.header?.code || 'Scoring'}
+                </h3>
+                <button
+                  type="button"
+                  onClick={onOpenScouting}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 4,
+                    padding: '4px 10px',
+                    borderRadius: 999,
+                    background: 'rgba(249, 115, 22, 0.14)',
+                    border: '1px solid rgba(249, 115, 22, 0.38)',
+                    color: '#fb923c',
+                    fontSize: 11.5,
+                    fontWeight: 700,
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  <Flame size={12} />
+                  <span>Shot Scouting</span>
+                </button>
+              </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                {summary.featuredStatLeaders.card.items.map((item) => (
-                  <button
-                    key={item.person.id}
-                    type="button"
-                    onClick={() => onOpenPerson(item.person.id)}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      padding: '8px 10px',
-                      borderRadius: 10,
-                      background: 'var(--surface-elevated)',
-                      border: '1px solid var(--border)',
-                      width: '100%',
-                    }}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                      {item.person.imageURL && (
-                        <img
-                          src={item.person.imageURL}
-                          alt=""
-                          style={{
-                            width: 34,
-                            height: 34,
-                            borderRadius: 999,
-                            objectFit: 'cover',
-                            background: '#0a0a0d',
-                          }}
-                        />
-                      )}
-                      <span style={{ fontWeight: 600, fontSize: 13.5 }}>
-                        {item.person.name}
-                      </span>
-                    </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      <span style={{ fontWeight: 800, fontSize: 15 }}>
-                        {formatTableStatValue(item.value)}
-                      </span>
-                      <ChevronRight size={14} color="var(--text-secondary)" />
-                    </div>
-                  </button>
-                ))}
+                {summary.featuredStatLeaders.card.items.map((item) => {
+                  const rp = rosterById[item.person.id];
+                  const metaLine = formatPlayerMetaParts(rp);
+
+                  return (
+                    <button
+                      key={item.person.id}
+                      type="button"
+                      onClick={() => onOpenPerson(item.person.id)}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 10,
+                        padding: '8px 10px',
+                        borderRadius: 10,
+                        background: 'var(--surface-elevated)',
+                        border: '1px solid var(--border)',
+                        width: '100%',
+                        textAlign: 'left',
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                        {item.person.imageURL ? (
+                          <img
+                            src={item.person.imageURL}
+                            alt=""
+                            style={{
+                              width: 38,
+                              height: 38,
+                              borderRadius: 999,
+                              objectFit: 'cover',
+                              background: '#0a0a0d',
+                              flexShrink: 0,
+                            }}
+                          />
+                        ) : (
+                          <div
+                            style={{
+                              width: 38,
+                              height: 38,
+                              borderRadius: 999,
+                              background: '#22242c',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              fontWeight: 700,
+                              fontSize: 12,
+                              flexShrink: 0,
+                            }}
+                          >
+                            {rp?.bib ? `#${rp.bib}` : '?'}
+                          </div>
+                        )}
+                        <div style={{ minWidth: 0 }}>
+                          <div
+                            style={{
+                              fontWeight: 700,
+                              fontSize: 13.5,
+                              whiteSpace: 'nowrap',
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                            }}
+                          >
+                            {item.person.name}
+                          </div>
+                          {metaLine && (
+                            <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
+                              {metaLine}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 8,
+                          flexShrink: 0,
+                          fontVariantNumeric: 'tabular-nums',
+                        }}
+                      >
+                        <div style={{ textAlign: 'right', lineHeight: 1.15 }}>
+                          <div style={{ fontWeight: 800, fontSize: 15 }}>
+                            {formatTableStatValue(item.value)}
+                          </div>
+                          <div style={{ fontSize: 9.5, color: 'var(--text-secondary)', fontWeight: 600 }}>
+                            PPG
+                          </div>
+                        </div>
+                        <ChevronRight size={14} color="var(--text-secondary)" />
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
             </div>
           ) : null}
@@ -420,9 +605,7 @@ export function TeamDetailView({
                           {p.name}
                         </div>
                         <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
-                          #{p.bib || '-'} · {p.position?.code || p.position?.name || '—'}
-                          {p.height ? ` · ${p.height} cm` : ''}
-                          {p.age ? ` · ${p.age}y` : ''}
+                          {formatPlayerMetaParts(p) || `#${p.bib || '-'}`}
                         </div>
                       </div>
                     </div>

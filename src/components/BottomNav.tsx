@@ -1,6 +1,13 @@
 import { Award, BarChart3, CalendarDays, Link2, Trophy } from 'lucide-react';
 
-export type MainScreen = 'games' | 'match' | 'standings' | 'leaders' | 'team' | 'person';
+export type MainScreen =
+  | 'games'
+  | 'match'
+  | 'standings'
+  | 'leaders'
+  | 'team'
+  | 'person'
+  | 'scouting';
 
 interface BottomNavProps {
   screen: MainScreen;

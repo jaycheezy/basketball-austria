@@ -275,28 +275,24 @@ export interface WidgetLink {
   queryParams?: Record<string, string>;
 }
 
+export interface FeaturedFixtureItem {
+  fixtureId?: string;
+  startTimeLocal?: string | null;
+  startTimeUTC?: string | null;
+  startDateTime?: string | null;
+  venue?: string | { name?: string | null } | null;
+  status?: GameStatus;
+  competitors?: {
+    home?: Competitor;
+    away?: Competitor;
+  };
+}
+
 export interface EntityDetailSummary {
   featuredFixtures?: {
-    last?: {
-      fixtureId?: string;
-      startDateTime?: string;
-      venue?: string | null;
-      status?: GameStatus;
-      competitors?: {
-        home?: Competitor;
-        away?: Competitor;
-      };
-    } | null;
-    next?: {
-      fixtureId?: string;
-      startDateTime?: string;
-      venue?: string | null;
-      status?: GameStatus;
-      competitors?: {
-        home?: Competitor;
-        away?: Competitor;
-      };
-    } | null;
+    previous?: FeaturedFixtureItem | null;
+    last?: FeaturedFixtureItem | null;
+    next?: FeaturedFixtureItem | null;
   };
   featuredStatLeaders?: {
     card?: {
@@ -448,4 +444,14 @@ export interface StatPersonsCategory {
     };
     statistics: Array<number | string | null>;
   }>;
+}
+
+export interface LeagueTeamOption {
+  entityId: string;
+  name: string;
+  code: string;
+  logoURL?: string | null;
+  position?: number;
+  wins?: number;
+  losses?: number;
 }

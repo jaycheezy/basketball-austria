@@ -1,17 +1,31 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Sparkles } from 'lucide-react';
 import { formatClock, formatPeriodShort } from '../api';
+import {
+  generateEfficiencyContours,
+  pickSpatialCallouts,
+} from '../shotContours';
+import { generateShotInsights } from '../shotInsights';
 import {
   aggregateHexbins,
   aggregateZones,
+  classifyShotZone,
+  computeShotEfficiencySummary,
+  DEFAULT_LEAGUE_BASELINE,
+  divergingThermalRgb,
+  formatSignedNumber,
+  formatSignedPct,
   getHexFillColor,
   getZoneFillColor,
   hexPolygonPoints,
+  type LeagueBaseline,
   type NormalizedShot,
+  type ShotMetric,
   type ZoneId,
 } from '../shotZones';
 
 export type ShotPlotMode = 'dots' | 'zones' | 'hex' | 'heat';
-export type ShotMetric = 'volume' | 'efficiency';
+export type { ShotMetric };
 
 interface CourtShotPlotProps {
   shots: NormalizedShot[];
@@ -24,6 +38,16 @@ interface CourtShotPlotProps {
   showTeamLegend?: boolean;
   compact?: boolean;
   defaultMode?: ShotPlotMode;
+  defaultMetric?: ShotMetric;
+  leagueBaseline?: LeagueBaseline;
+  leagueLabel?: string;
+  subjectName?: string;
+  showEfficiencyAnalytics?: boolean;
+  showInsights?: boolean;
+  hideControls?: boolean;
+  hideSummaryTiles?: boolean;
+  splitDesktop?: boolean;
+  rightFooter?: ReactNode;
 }
 
 function interpolateHeatColor(t: number): [number, number, number] {
@@ -52,24 +76,7 @@ function interpolateHeatColor(t: number): [number, number, number] {
   ];
 }
 
-function interpolateEfficiencyColor(pct: number): [number, number, number] {
-  // 0.22 (cold blue) -> 0.45 (amber) -> 0.68 (hot red)
-  const norm = Math.max(0, Math.min(1, (pct - 0.22) / 0.46));
-  if (norm < 0.5) {
-    const k = norm / 0.5;
-    return [
-      Math.round(37 + k * (234 - 37)),
-      Math.round(99 + k * (179 - 99)),
-      Math.round(235 + k * (8 - 235)),
-    ];
-  }
-  const k = (norm - 0.5) / 0.5;
-  return [
-    Math.round(234 + k * (239 - 234)),
-    Math.round(179 + k * (68 - 179)),
-    Math.round(8 + k * (68 - 8)),
-  ];
-}
+type MetricExplainKey = 'efg' | 'pps' | 'xpps' | 'vsexp';
 
 export function CourtShotPlot({
   shots,
@@ -82,21 +89,81 @@ export function CourtShotPlot({
   showTeamLegend = true,
   compact = false,
   defaultMode = 'dots',
+  defaultMetric = 'vsAvg',
+  leagueBaseline = DEFAULT_LEAGUE_BASELINE,
+  leagueLabel,
+  subjectName,
+  showEfficiencyAnalytics = false,
+  showInsights = false,
+  hideControls = false,
+  hideSummaryTiles = false,
+  splitDesktop = false,
+  rightFooter,
 }: CourtShotPlotProps) {
+  const uid = useId().replace(/:/g, '');
   const [mode, setMode] = useState<ShotPlotMode>(defaultMode);
-  const [metric, setMetric] = useState<ShotMetric>('volume');
+  const [metric, setMetric] = useState<ShotMetric>(defaultMetric);
   const [selectedShotId, setSelectedShotId] = useState<string | null>(null);
   const [selectedZoneId, setSelectedZoneId] = useState<ZoneId | null>(null);
   const [selectedHexId, setSelectedHexId] = useState<string | null>(null);
+  const [activeMetricExplain, setActiveMetricExplain] =
+    useState<MetricExplainKey | null>(null);
   const heatCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const selectedShot = shots.find((s) => s.eventId === selectedShotId) || null;
-  const zoneStats = useMemo(() => aggregateZones(shots), [shots]);
+  const zoneStats = useMemo(
+    () => aggregateZones(shots, leagueBaseline),
+    [shots, leagueBaseline]
+  );
   const selectedZone =
     zoneStats.find((z) => z.zone.id === selectedZoneId) || null;
 
-  const hexbins = useMemo(() => aggregateHexbins(shots, 5.4), [shots]);
+  const hexRadius = compact ? 5.2 : 4.4;
+  const hexbins = useMemo(
+    () => aggregateHexbins(shots, hexRadius, leagueBaseline),
+    [shots, hexRadius, leagueBaseline]
+  );
   const selectedHex = hexbins.find((h) => h.id === selectedHexId) || null;
+
+  const contours = useMemo(() => {
+    if (mode !== 'hex') return { bands: [], glows: [] };
+    return generateEfficiencyContours(shots, metric, leagueBaseline);
+  }, [mode, shots, metric, leagueBaseline]);
+
+  const callouts = useMemo(() => {
+    if (mode !== 'hex' || compact) return [];
+    return pickSpatialCallouts(hexbins, metric);
+  }, [mode, compact, hexbins, metric]);
+
+  const summary = useMemo(
+    () => computeShotEfficiencySummary(shots, leagueBaseline),
+    [shots, leagueBaseline]
+  );
+
+  const insightsEnabled = !compact && (showEfficiencyAnalytics || showInsights);
+  const insights = useMemo(() => {
+    if (!insightsEnabled || shots.length === 0) return null;
+    return generateShotInsights({
+      shots,
+      zoneStats,
+      summary,
+      baseline: leagueBaseline,
+      metric,
+      mode,
+      subjectName,
+      leagueLabel,
+    });
+  }, [
+    insightsEnabled,
+    shots,
+    zoneStats,
+    summary,
+    leagueBaseline,
+    metric,
+    mode,
+    subjectName,
+    leagueLabel,
+  ]);
 
   const maxZonePoints = useMemo(
     () => Math.max(1, ...zoneStats.map((z) => z.points)),
@@ -187,9 +254,18 @@ export function CourtShotPlot({
       const sigma = 9.5;
       const twoSigmaSq = 2 * sigma * sigma;
       const attGrid = new Float32Array(W * H);
-      const madeGrid = new Float32Array(W * H);
+      const valGrid = new Float32Array(W * H);
 
       for (const s of shots) {
+        const zid = classifyShotZone(s);
+        const zb = leagueBaseline.zones[zid];
+        const shotPts = s.made ? (s.isThree ? 3 : 2) : 0;
+        const shotPct = s.made ? 100 : 0;
+        const sampleNorm =
+          metric === 'pps'
+            ? (shotPts - 1.0) / 0.42
+            : (shotPct - zb.fgPct) / 14;
+
         const minX = Math.max(0, Math.floor(s.svgX - sigma * 2.6));
         const maxX = Math.min(W - 1, Math.ceil(s.svgX + sigma * 2.6));
         const minY = Math.max(0, Math.floor(s.svgY - sigma * 2.6));
@@ -202,7 +278,7 @@ export function CourtShotPlot({
             const k = Math.exp(-(dx * dx + dy * dy) / twoSigmaSq);
             const idx = py * W + px;
             attGrid[idx] += k;
-            if (s.made) madeGrid[idx] += k;
+            valGrid[idx] += sampleNorm * k;
           }
         }
       }
@@ -210,8 +286,8 @@ export function CourtShotPlot({
       for (let i = 0; i < W * H; i++) {
         const aw = attGrid[i];
         if (aw < 0.25) continue;
-        const pct = madeGrid[i] / aw;
-        const [r, g, b] = interpolateEfficiencyColor(pct);
+        const shrunkNorm = valGrid[i] / (aw + 0.9);
+        const [r, g, b] = divergingThermalRgb(shrunkNorm);
         const alpha = Math.min(210, Math.round(Math.min(1, aw / 1.1) * 205));
         const p = i * 4;
         data[p] = r;
@@ -222,98 +298,267 @@ export function CourtShotPlot({
     }
 
     ctx.putImageData(img, 0, 0);
-  }, [mode, metric, shots]);
+  }, [mode, metric, shots, leagueBaseline]);
 
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: compact ? 8 : 10 }}>
-      {/* View Mode & Metric Toggles */}
+  const modeTabs: Array<[ShotPlotMode, string]> =
+    defaultMode === 'hex'
+      ? [
+          ['hex', compact ? 'Hex' : 'Hex+Contour'],
+          ['zones', 'Zones'],
+          ['dots', 'Dots'],
+          ['heat', 'Heat'],
+        ]
+      : [
+          ['dots', 'Dots'],
+          ['zones', 'Zones'],
+          ['hex', compact ? 'Hex' : 'Hex+Contour'],
+          ['heat', 'Heat'],
+        ];
+
+  const metricTabs: Array<[ShotMetric, string]> = [
+    ['pps', 'PPS'],
+    ['vsAvg', 'vs Avg'],
+    ['volume', 'Scoring'],
+  ];
+
+  const showCallouts = mode === 'hex' && !compact && !selectedHexId && callouts.length > 0;
+  const leagueTag = leagueLabel ? leagueLabel.toUpperCase() : 'LEAGUE';
+
+  const metricExplainCopy: Record<MetricExplainKey, string> = {
+    efg: `Effective FG% weights 3-pointers 1.5× (${leagueTag} avg: ${leagueBaseline.overallEfgPct.toFixed(1)}%).`,
+    pps: `Points Per Shot across all ${attCount} field-goal attempts (${leagueTag} avg: ${leagueBaseline.overallPps.toFixed(2)}).`,
+    xpps: `Expected PPS an average ${leagueLabel || 'league'} shooter scores from these exact court zones (shot quality).`,
+    vsexp: `Total field-goal points added or lost vs. expected from the same shot locations (shot making).`,
+  };
+
+  // Shot diet bar calculations
+  const rimW = summary.diet.rimPct;
+  const midW = summary.diet.midPct;
+  const threeW = summary.diet.threePct;
+  const avgTick1 = leagueBaseline.diet.rimPct;
+  const avgTick2 = leagueBaseline.diet.rimPct + leagueBaseline.diet.midPct;
+
+  const efgColor =
+    summary.efgPct >= leagueBaseline.overallEfgPct + 1.5
+      ? '#4ade80'
+      : summary.efgPct <= leagueBaseline.overallEfgPct - 1.5
+      ? '#f87171'
+      : 'var(--text)';
+  const vsExpColor =
+    summary.pointsOverExpected >= 0.5
+      ? '#4ade80'
+      : summary.pointsOverExpected <= -0.5
+      ? '#f87171'
+      : 'var(--text)';
+
+  const insightsCard = insights ? (
+    <div
+      style={{
+        background:
+          'linear-gradient(180deg, rgba(255,255,255,0.045) 0%, rgba(255,255,255,0.025) 100%)',
+        border: '1px solid var(--border)',
+        borderRadius: 12,
+        padding: '11px 12px',
+      }}
+    >
       <div
         style={{
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          gap: 6,
-          flexWrap: 'wrap',
+          gap: 8,
+          marginBottom: 4,
         }}
       >
         <div
           style={{
             display: 'inline-flex',
-            background: 'rgba(255,255,255,0.06)',
-            borderRadius: 999,
-            padding: 3,
-            border: '1px solid var(--border)',
+            alignItems: 'center',
+            gap: 5,
+            fontSize: 10.5,
+            fontWeight: 800,
+            letterSpacing: '0.05em',
+            color: 'var(--text)',
           }}
         >
-          {(
-            [
-              ['dots', 'Dots'],
-              ['zones', 'Zones'],
-              ['hex', 'Hex'],
-              ['heat', 'Heat'],
-            ] as Array<[ShotPlotMode, string]>
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => {
-                setMode(id);
-                setSelectedShotId(null);
-                setSelectedZoneId(null);
-                setSelectedHexId(null);
-              }}
+          <Sparkles size={12} color="#f59e0b" />
+          <span>{insights.viewTitle}</span>
+        </div>
+        <span
+          style={{
+            fontSize: 10.5,
+            fontWeight: 700,
+            padding: '2px 8px',
+            borderRadius: 999,
+            background: 'rgba(255,255,255,0.08)',
+            border: '1px solid rgba(255,255,255,0.1)',
+            color: 'var(--text)',
+            whiteSpace: 'nowrap',
+          }}
+        >
+          {insights.archetype}
+        </span>
+      </div>
+
+      <div
+        style={{
+          fontSize: 10.5,
+          color: 'var(--text-muted)',
+          marginBottom: 8,
+        }}
+      >
+        {insights.colorKeyHint}
+      </div>
+
+      <p
+        style={{
+          margin: '0 0 9px',
+          fontSize: 12.5,
+          lineHeight: 1.45,
+          color: 'var(--text)',
+          fontWeight: 500,
+        }}
+      >
+        {insights.headline}
+      </p>
+
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+        {insights.bullets.map((b, idx) => {
+          const dotColor =
+            b.kind === 'strength'
+              ? '#4ade80'
+              : b.kind === 'weakness'
+              ? '#38bdf8'
+              : b.kind === 'tendency'
+              ? '#f59e0b'
+              : '#94a3b8';
+          return (
+            <div
+              key={`${b.kind}-${idx}`}
               style={{
-                padding: compact ? '4px 8px' : '5px 10px',
-                borderRadius: 999,
-                fontSize: 11.5,
-                fontWeight: 700,
-                background: mode === id ? '#ffffff' : 'transparent',
-                color: mode === id ? '#000000' : 'var(--text-secondary)',
-                boxShadow: mode === id ? '0 1px 4px rgba(0,0,0,0.4)' : 'none',
-                transition: 'all 0.15s ease',
+                display: 'flex',
+                alignItems: 'flex-start',
+                gap: 7,
+                fontSize: 12,
+                lineHeight: 1.4,
+                color: 'var(--text-secondary)',
               }}
             >
-              {label}
-            </button>
-          ))}
-        </div>
+              <span
+                style={{
+                  width: 6,
+                  height: 6,
+                  borderRadius: 99,
+                  background: dotColor,
+                  marginTop: 5,
+                  flexShrink: 0,
+                }}
+              />
+              <span>
+                <strong style={{ color: 'var(--text)', fontWeight: 700 }}>
+                  {b.label}:
+                </strong>{' '}
+                {b.text}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  ) : null;
 
-        {mode !== 'dots' && (
+  const primaryVisual = (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: compact ? 8 : 10 }}>
+      {/* View Mode & Metric Toggles */}
+      {!hideControls && (
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: compact ? 'row' : 'column',
+            alignItems: compact ? 'center' : 'stretch',
+            justifyContent: 'space-between',
+            gap: compact ? 6 : 8,
+            flexWrap: compact ? 'wrap' : 'nowrap',
+          }}
+        >
           <div
             style={{
-              display: 'inline-flex',
-              background: 'rgba(255,255,255,0.06)',
+              display: compact ? 'inline-flex' : 'grid',
+              gridTemplateColumns: compact ? undefined : '1.35fr 1fr 1fr 1fr',
+              background: 'rgba(255,255,255,0.055)',
               borderRadius: 999,
               padding: 3,
               border: '1px solid var(--border)',
             }}
           >
-            {(
-              [
-                ['volume', 'Scoring'],
-                ['efficiency', 'FG%'],
-              ] as Array<[ShotMetric, string]>
-            ).map(([id, label]) => (
+            {modeTabs.map(([id, label]) => (
               <button
                 key={id}
                 type="button"
-                onClick={() => setMetric(id)}
+                onClick={() => {
+                  setMode(id);
+                  setSelectedShotId(null);
+                  setSelectedZoneId(null);
+                  setSelectedHexId(null);
+                }}
                 style={{
-                  padding: compact ? '4px 9px' : '5px 10px',
+                  padding: compact ? '4px 8px' : '6px 8px',
                   borderRadius: 999,
-                  fontSize: 11.5,
+                  fontSize: compact ? 11.5 : 12,
                   fontWeight: 700,
-                  background: metric === id ? 'rgba(255,255,255,0.2)' : 'transparent',
-                  color: metric === id ? '#ffffff' : 'var(--text-secondary)',
+                  background: mode === id ? '#ffffff' : 'transparent',
+                  color: mode === id ? '#000000' : 'var(--text-secondary)',
+                  boxShadow: mode === id ? '0 1px 5px rgba(0,0,0,0.45)' : 'none',
                   transition: 'all 0.15s ease',
+                  whiteSpace: 'nowrap',
                 }}
               >
                 {label}
               </button>
             ))}
           </div>
-        )}
-      </div>
+
+          {mode !== 'dots' && (
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: compact ? 'flex-end' : 'center',
+              }}
+            >
+              <div
+                style={{
+                  display: 'inline-flex',
+                  background: 'rgba(255,255,255,0.055)',
+                  borderRadius: 999,
+                  padding: 3,
+                  border: '1px solid var(--border)',
+                }}
+              >
+                {metricTabs.map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setMetric(id)}
+                    style={{
+                      padding: compact ? '4px 8px' : '5px 14px',
+                      borderRadius: 999,
+                      fontSize: 11.5,
+                      fontWeight: 700,
+                      background:
+                        metric === id ? 'rgba(255,255,255,0.18)' : 'transparent',
+                      color: metric === id ? '#ffffff' : 'var(--text-secondary)',
+                      transition: 'all 0.15s ease',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Court Graphic */}
       <div
@@ -328,7 +573,10 @@ export function CourtShotPlot({
             position: 'relative',
             borderRadius: 12,
             overflow: 'hidden',
-            background: '#141720',
+            background:
+              mode === 'hex'
+                ? 'radial-gradient(circle at 50% 24%, #151925 0%, #0d1017 65%, #0a0c12 100%)'
+                : '#141720',
             border: '1px solid rgba(255, 255, 255, 0.12)',
           }}
         >
@@ -360,6 +608,34 @@ export function CourtShotPlot({
               display: 'block',
             }}
           >
+            <defs>
+              <filter
+                id={`glow-${uid}`}
+                x="-35%"
+                y="-35%"
+                width="170%"
+                height="170%"
+              >
+                <feGaussianBlur stdDeviation="5.5" />
+              </filter>
+              <filter
+                id={`contour-soft-${uid}`}
+                x="-15%"
+                y="-15%"
+                width="130%"
+                height="130%"
+              >
+                <feGaussianBlur stdDeviation="0.65" result="blur" />
+                <feMerge>
+                  <feMergeNode in="blur" />
+                  <feMergeNode in="SourceGraphic" />
+                </feMerge>
+              </filter>
+              <clipPath id={`court-clip-${uid}`}>
+                <rect x="1.2" y="1.2" width="147.6" height="137.6" rx="1" />
+              </clipPath>
+            </defs>
+
             {/* Zone Fill Layer */}
             {mode === 'zones' &&
               zoneStats.map((st) => {
@@ -392,32 +668,77 @@ export function CourtShotPlot({
                 );
               })}
 
-            {/* Hexbin Layer (size = relative volume, color = FG% or PTS) */}
-            {mode === 'hex' &&
-              hexbins.map((bin) => {
-                const isSel = selectedHexId === bin.id;
-                const volNorm = Math.pow(bin.attempts / maxHexAttempts, 0.55);
-                const r = 5.1 * (0.36 + 0.64 * volNorm);
-                const fill = getHexFillColor(bin, metric, maxHexPoints);
-                return (
-                  <polygon
-                    key={bin.id}
-                    points={hexPolygonPoints(bin.cx, bin.cy, r)}
-                    fill={fill}
-                    stroke={isSel ? '#ffffff' : '#0f1219'}
-                    strokeWidth={isSel ? '1.0' : '0.45'}
-                    style={{ cursor: 'pointer' }}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setSelectedHexId((prev) =>
-                        prev === bin.id ? null : bin.id
-                      );
-                    }}
+            {/* Hex + Topographic Contour Layer */}
+            {mode === 'hex' && (
+              <g clipPath={`url(#court-clip-${uid})`}>
+                {/* Soft ambient cluster glows */}
+                {contours.glows.map((g, idx) => (
+                  <ellipse
+                    key={`glow-${idx}`}
+                    cx={g.cx}
+                    cy={g.cy}
+                    rx={g.rx}
+                    ry={g.ry}
+                    fill={g.color}
+                    fillOpacity={g.opacity}
+                    filter={`url(#glow-${uid})`}
+                    pointerEvents="none"
                   />
-                );
-              })}
+                ))}
 
-            {/* Court Perimeter & Markings */}
+                {/* Marching-squares iso-contour rings */}
+                <g
+                  fill="none"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  filter={`url(#contour-soft-${uid})`}
+                  pointerEvents="none"
+                >
+                  {contours.bands.map((b, idx) => (
+                    <path
+                      key={`band-${b.levelIndex}-${b.tone}-${idx}`}
+                      d={b.path}
+                      stroke={b.stroke}
+                      strokeOpacity={b.opacity}
+                      strokeWidth={b.strokeWidth}
+                    />
+                  ))}
+                </g>
+
+                {/* Scaled volume hexagons */}
+                {hexbins.map((bin) => {
+                  const isSel = selectedHexId === bin.id;
+                  const volNorm = Math.pow(bin.attempts / maxHexAttempts, 0.52);
+                  const maxR = hexRadius * 0.94;
+                  const r = maxR * (0.38 + 0.62 * volNorm);
+                  const fill = getHexFillColor(bin, metric, maxHexPoints);
+                  return (
+                    <g
+                      key={bin.id}
+                      style={{ cursor: 'pointer' }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedHexId((prev) =>
+                          prev === bin.id ? null : bin.id
+                        );
+                      }}
+                    >
+                      {/* Generous invisible hit area for tiny low-volume hexes */}
+                      <circle cx={bin.cx} cy={bin.cy} r={hexRadius} fill="transparent" />
+                      <polygon
+                        points={hexPolygonPoints(bin.cx, bin.cy, r)}
+                        fill={fill}
+                        stroke={isSel ? '#ffffff' : 'rgba(10, 12, 18, 0.72)'}
+                        strokeWidth={isSel ? '1.1' : '0.45'}
+                        opacity={selectedHexId && !isSel ? 0.45 : 1}
+                      />
+                    </g>
+                  );
+                })}
+              </g>
+            )}
+
+            {/* Court Perimeter & FIBA Markings */}
             <rect
               x="1"
               y="1"
@@ -474,7 +795,7 @@ export function CourtShotPlot({
             <path
               d="M 62.5 15.75 A 12.5 12.5 0 0 0 87.5 15.75"
               fill="none"
-              stroke="rgba(255,255,255,0.3)"
+              stroke="rgba(255,255,255,0.32)"
               strokeWidth="0.7"
               pointerEvents="none"
             />
@@ -504,6 +825,29 @@ export function CourtShotPlot({
               pointerEvents="none"
             />
 
+            {/* Callout anchor lines & target dots in Hex+Contour mode */}
+            {showCallouts &&
+              callouts.map((c) => (
+                <g key={c.id} pointerEvents="none">
+                  <line
+                    x1={c.anchorX}
+                    y1={c.anchorY}
+                    x2={c.pillX}
+                    y2={c.pillY}
+                    stroke="rgba(255,255,255,0.42)"
+                    strokeWidth="0.65"
+                  />
+                  <circle
+                    cx={c.anchorX}
+                    cy={c.anchorY}
+                    r="2.1"
+                    fill={c.dotColor}
+                    stroke="#ffffff"
+                    strokeWidth="0.75"
+                  />
+                </g>
+              ))}
+
             {/* Zone Value Labels */}
             {mode === 'zones' &&
               zoneStats.map((st) => {
@@ -518,8 +862,13 @@ export function CourtShotPlot({
                     ? isCorner
                       ? `${st.points}p`
                       : `${st.points} PTS`
-                    : `${Math.round(st.pct)}%`;
-                const sub = `${st.made}-${st.attempts}`;
+                    : metric === 'pps'
+                    ? st.pps.toFixed(2)
+                    : formatSignedPct(st.relPct, 0);
+                const sub =
+                  metric === 'vsAvg'
+                    ? `${Math.round(st.pct)}% (${st.made}-${st.attempts})`
+                    : `${st.made}-${st.attempts}`;
 
                 const transform = isLeftCorner
                   ? `rotate(-90 ${st.zone.labelX} ${st.zone.labelY})`
@@ -538,9 +887,9 @@ export function CourtShotPlot({
                       x={st.zone.labelX}
                       y={isCorner ? st.zone.labelY - 0.5 : st.zone.labelY}
                       fill="#ffffff"
-                      fontSize={isCorner ? '4.5' : isRim ? '5.6' : '6.2'}
+                      fontSize={isCorner ? '4.3' : isRim ? '5.4' : '6.0'}
                       fontWeight="800"
-                      stroke="rgba(10,12,16,0.75)"
+                      stroke="rgba(10,12,16,0.8)"
                       strokeWidth="1.5"
                       paintOrder="stroke"
                     >
@@ -551,16 +900,16 @@ export function CourtShotPlot({
                       y={
                         isCorner
                           ? st.zone.labelY + 3.8
-                          : st.zone.labelY + (isRim ? 4.8 : 5.6)
+                          : st.zone.labelY + (isRim ? 4.8 : 5.4)
                       }
                       fill="rgba(255,255,255,0.9)"
-                      fontSize={isCorner ? '3.3' : isRim ? '3.7' : '4.0'}
+                      fontSize={isCorner ? '3.1' : isRim ? '3.4' : '3.7'}
                       fontWeight="600"
-                      stroke="rgba(10,12,16,0.75)"
+                      stroke="rgba(10,12,16,0.8)"
                       strokeWidth="1.2"
                       paintOrder="stroke"
                     >
-                      {sub}
+                      {isCorner ? `${st.made}-${st.attempts}` : sub}
                     </text>
                   </g>
                 );
@@ -647,6 +996,53 @@ export function CourtShotPlot({
                 );
               })}
           </svg>
+
+          {/* Crisp Frosted-Glass Floating Callout Badges (HTML overlay for razor-sharp typography) */}
+          {showCallouts &&
+            callouts.map((c) => (
+              <div
+                key={`pill-${c.id}`}
+                style={{
+                  position: 'absolute',
+                  left: `${(c.pillX / 150) * 100}%`,
+                  top: `${(c.pillY / 140) * 100}%`,
+                  transform: 'translate(-50%, -50%)',
+                  zIndex: 2,
+                  pointerEvents: 'none',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 5,
+                  padding: '3px 8px',
+                  borderRadius: 999,
+                  background: 'rgba(13, 16, 23, 0.84)',
+                  backdropFilter: 'blur(8px)',
+                  WebkitBackdropFilter: 'blur(8px)',
+                  border: `1px solid ${
+                    c.kind === 'hot'
+                      ? 'rgba(239, 68, 68, 0.45)'
+                      : 'rgba(56, 189, 248, 0.45)'
+                  }`,
+                  boxShadow: '0 4px 12px rgba(0, 0, 0, 0.55)',
+                  fontSize: 10.5,
+                  fontWeight: 700,
+                  color: '#f8fafc',
+                  whiteSpace: 'nowrap',
+                  fontVariantNumeric: 'tabular-nums',
+                }}
+              >
+                <span
+                  style={{
+                    width: 6,
+                    height: 6,
+                    borderRadius: 99,
+                    background: c.dotColor,
+                    boxShadow: `0 0 6px ${c.dotColor}`,
+                    flexShrink: 0,
+                  }}
+                />
+                <span>{c.text}</span>
+              </div>
+            ))}
         </div>
 
         {/* Context / Legend Bar */}
@@ -666,7 +1062,13 @@ export function CourtShotPlot({
               fontVariantNumeric: 'tabular-nums',
             }}
           >
-            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            <span
+              style={{
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+              }}
+            >
               <strong>{formatPeriodShort(selectedShot.periodId)}</strong>{' '}
               {formatClock(selectedShot.clock)} · {selectedShot.name} ·{' '}
               {selectedShot.desc || (selectedShot.isThree ? '3PT' : '2PT')}{' '}
@@ -690,8 +1092,8 @@ export function CourtShotPlot({
           <div
             style={{
               marginTop: 7,
-              padding: '6px 9px',
-              borderRadius: 8,
+              padding: '7px 10px',
+              borderRadius: 9,
               background: 'rgba(255, 255, 255, 0.06)',
               border: '1px solid var(--border-strong)',
               fontSize: 11.5,
@@ -699,24 +1101,35 @@ export function CourtShotPlot({
               justifyContent: 'space-between',
               alignItems: 'center',
               gap: 8,
+              flexWrap: 'wrap',
               fontVariantNumeric: 'tabular-nums',
             }}
           >
             <span style={{ fontWeight: 700 }}>{selectedZone.zone.label}</span>
             <span>
-              {selectedZone.points} PTS · {selectedZone.made}-{selectedZone.attempts} (
+              {selectedZone.made}-{selectedZone.attempts} (
               {selectedZone.attempts ? selectedZone.pct.toFixed(1) : '0.0'}%) ·{' '}
-              {attCount
-                ? `${((selectedZone.attempts / attCount) * 100).toFixed(0)}% vol`
-                : ''}
+              <strong
+                style={{
+                  color:
+                    selectedZone.relPct >= 2
+                      ? '#4ade80'
+                      : selectedZone.relPct <= -2
+                      ? '#f87171'
+                      : 'var(--text)',
+                }}
+              >
+                {formatSignedPct(selectedZone.relPct, 1)}
+              </strong>{' '}
+              · {selectedZone.pps.toFixed(2)} PPS
             </span>
           </div>
         ) : mode === 'hex' && selectedHex ? (
           <div
             style={{
               marginTop: 7,
-              padding: '6px 9px',
-              borderRadius: 8,
+              padding: '7px 10px',
+              borderRadius: 9,
               background: 'rgba(255, 255, 255, 0.06)',
               border: '1px solid var(--border-strong)',
               fontSize: 11.5,
@@ -724,17 +1137,30 @@ export function CourtShotPlot({
               justifyContent: 'space-between',
               alignItems: 'center',
               gap: 8,
+              flexWrap: 'wrap',
               fontVariantNumeric: 'tabular-nums',
             }}
           >
             <span style={{ fontWeight: 700 }}>
-              {selectedHex.made}-{selectedHex.attempts} FG (
-              {selectedHex.pct.toFixed(1)}%)
+              {selectedHex.dominantZoneLabel} · {selectedHex.made}-
+              {selectedHex.attempts} ({selectedHex.pct.toFixed(1)}%)
             </span>
             <span>
-              {selectedHex.points} PTS ·{' '}
+              <strong
+                style={{
+                  color:
+                    selectedHex.relPct >= 2
+                      ? '#4ade80'
+                      : selectedHex.relPct <= -2
+                      ? '#f87171'
+                      : 'var(--text)',
+                }}
+              >
+                {formatSignedPct(selectedHex.relPct, 1)}
+              </strong>{' '}
+              · {selectedHex.pps.toFixed(2)} PPS ·{' '}
               {attCount
-                ? `${((selectedHex.attempts / attCount) * 100).toFixed(1)}% of shots`
+                ? `${((selectedHex.attempts / attCount) * 100).toFixed(1)}% vol`
                 : ''}
             </span>
           </div>
@@ -744,19 +1170,31 @@ export function CourtShotPlot({
               display: 'flex',
               justifyContent: 'space-between',
               alignItems: 'center',
-              marginTop: 7,
-              fontSize: 11.5,
+              marginTop: compact ? 6 : 8,
+              fontSize: compact ? 10 : 11,
               color: 'var(--text-secondary)',
               padding: '0 2px',
-              gap: 8,
+              gap: compact ? 4 : 8,
               flexWrap: 'wrap',
             }}
           >
             {mode === 'dots' ? (
               <>
                 {showTeamLegend ? (
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                  <span
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 10,
+                    }}
+                  >
+                    <span
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 4,
+                      }}
+                    >
                       <span
                         style={{
                           width: 8,
@@ -768,7 +1206,13 @@ export function CourtShotPlot({
                       />
                       {homeCode}
                     </span>
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                    <span
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 4,
+                      }}
+                    >
                       <span
                         style={{
                           width: 8,
@@ -788,76 +1232,449 @@ export function CourtShotPlot({
               </>
             ) : (
               <>
-                <span>
-                  {mode === 'hex'
-                    ? 'Hex size = volume · Tap hex'
-                    : mode === 'zones'
-                    ? metric === 'efficiency'
-                      ? 'Opacity = volume · Color = FG%'
-                      : 'Tap any zone for details'
-                    : metric === 'volume'
-                    ? madeCount > 0
-                      ? `Scoring density (${totalPoints} PTS)`
-                      : 'Attempt density'
-                    : 'Local FG% heat'}
-                </span>
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                  <span>{metric === 'volume' ? 'Low' : 'Cold'}</span>
+                <span
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: compact ? 4 : 5 }}
+                >
+                  <span>
+                    {metric === 'volume'
+                      ? 'Low'
+                      : metric === 'pps'
+                      ? '0.70'
+                      : compact
+                      ? 'Cold'
+                      : 'Cold (-10%)'}
+                  </span>
                   <span
                     style={{
-                      width: 48,
+                      width: compact ? 38 : 52,
                       height: 6,
                       borderRadius: 99,
                       background:
                         metric === 'volume'
                           ? 'linear-gradient(90deg, #1e1b4b, #ea580c, #f59e0b, #fef08a)'
-                          : 'linear-gradient(90deg, #3b82f6, #38bdf8, #f59e0b, #ef4444)',
+                          : 'linear-gradient(90deg, #2563eb, #38bdf8, #eab308, #f97316, #ef4444)',
                     }}
                   />
-                  <span>{metric === 'volume' ? 'High' : 'Hot'}</span>
+                  <span>
+                    {metric === 'volume'
+                      ? 'High'
+                      : metric === 'pps'
+                      ? '1.40+'
+                      : compact
+                      ? 'Hot'
+                      : 'Hot (+10%)'}
+                  </span>
                 </span>
+
+                {mode === 'hex' ? (
+                  <span
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 4,
+                    }}
+                  >
+                    <span>{compact ? 'Hex = Vol' : 'Hex Size = Volume'}</span>
+                    <svg
+                      width="24"
+                      height="10"
+                      viewBox="0 0 24 10"
+                      aria-hidden="true"
+                    >
+                      <polygon
+                        points={hexPolygonPoints(3, 5, 2.0)}
+                        fill="rgba(255,255,255,0.45)"
+                      />
+                      <polygon
+                        points={hexPolygonPoints(10, 5, 3.0)}
+                        fill="rgba(255,255,255,0.65)"
+                      />
+                      <polygon
+                        points={hexPolygonPoints(19, 5, 4.2)}
+                        fill="rgba(255,255,255,0.88)"
+                      />
+                    </svg>
+                  </span>
+                ) : (
+                  <span>
+                    {mode === 'zones'
+                      ? 'Tap zone for breakdown'
+                      : metric === 'volume'
+                      ? madeCount > 0
+                        ? `Scoring density (${totalPoints} PTS)`
+                        : 'Attempt density'
+                      : metric === 'pps'
+                      ? 'Local PPS heat'
+                      : 'Efficiency vs avg'}
+                  </span>
+                )}
               </>
             )}
           </div>
         )}
       </div>
+    </div>
+  );
 
-      {/* Shooting Summary Tiles */}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(3, 1fr)',
-          gap: 6,
-          fontVariantNumeric: 'tabular-nums',
-        }}
-      >
-        {[
-          { label: 'FG', made: madeCount, att: attCount },
-          { label: '2PT', made: twoMade, att: twoAtt },
-          { label: '3PT', made: threeMade, att: threeAtt },
-        ].map((item) => (
+  const analyticsAndSplits = (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: compact ? 8 : 10 }}>
+      {/* Advanced 4-Column Efficiency Scorecard & Shot Diet vs League (Season / Analytics View) */}
+      {showEfficiencyAnalytics && attCount > 0 && (
+        <>
           <div
-            key={item.label}
             style={{
-              background: compact ? 'rgba(255,255,255,0.04)' : 'var(--surface)',
+              background: 'rgba(255, 255, 255, 0.03)',
               border: '1px solid var(--border)',
-              borderRadius: 10,
-              padding: compact ? '7px 6px' : '10px',
-              textAlign: 'center',
+              borderRadius: 12,
+              padding: '10px 6px',
             }}
           >
-            <div style={{ fontSize: 10.5, color: 'var(--text-secondary)' }}>
-              {item.label}
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(4, 1fr)',
+                textAlign: 'center',
+                fontVariantNumeric: 'tabular-nums',
+              }}
+            >
+              {(
+                [
+                  {
+                    key: 'efg' as MetricExplainKey,
+                    label: 'eFG%',
+                    value: `${summary.efgPct.toFixed(1)}%`,
+                    color: efgColor,
+                  },
+                  {
+                    key: 'pps' as MetricExplainKey,
+                    label: 'PPS',
+                    value: summary.pps.toFixed(2),
+                    color: 'var(--text)',
+                  },
+                  {
+                    key: 'xpps' as MetricExplainKey,
+                    label: 'xPPS',
+                    value: summary.xPps.toFixed(2),
+                    color: 'var(--text)',
+                  },
+                  {
+                    key: 'vsexp' as MetricExplainKey,
+                    label: 'vs Exp',
+                    value: formatSignedNumber(summary.pointsOverExpected, 1),
+                    color: vsExpColor,
+                  },
+                ] as const
+              ).map((tile, idx) => (
+                <button
+                  key={tile.key}
+                  type="button"
+                  onClick={() =>
+                    setActiveMetricExplain((prev) =>
+                      prev === tile.key ? null : tile.key
+                    )
+                  }
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    gap: 3,
+                    padding: '2px 4px',
+                    borderLeft:
+                      idx > 0 ? '1px solid rgba(255,255,255,0.07)' : 'none',
+                  }}
+                >
+                  <span
+                    style={{
+                      fontSize: 10.5,
+                      fontWeight: 600,
+                      color:
+                        activeMetricExplain === tile.key
+                          ? '#ffffff'
+                          : 'var(--text-secondary)',
+                    }}
+                  >
+                    {tile.label}
+                  </span>
+                  <span
+                    style={{
+                      fontFamily: 'var(--font-display)',
+                      fontSize: 19,
+                      fontWeight: 800,
+                      letterSpacing: '-0.02em',
+                      color: tile.color,
+                      lineHeight: 1.1,
+                    }}
+                  >
+                    {tile.value}
+                  </span>
+                </button>
+              ))}
             </div>
-            <div style={{ fontSize: compact ? 14 : 16, fontWeight: 800 }}>
-              {item.made}-{item.att}
+
+            {activeMetricExplain && (
+              <div
+                style={{
+                  marginTop: 8,
+                  paddingTop: 7,
+                  paddingLeft: 8,
+                  paddingRight: 8,
+                  borderTop: '1px solid rgba(255,255,255,0.07)',
+                  fontSize: 11,
+                  color: 'var(--text-secondary)',
+                  textAlign: 'center',
+                }}
+              >
+                {metricExplainCopy[activeMetricExplain]}
+              </div>
+            )}
+          </div>
+
+          {/* Automated View-Aware Scouting Summary */}
+          {insightsCard}
+
+          {/* Shot Diet vs League Stacked Bar */}
+          <div
+            style={{
+              background: 'rgba(255, 255, 255, 0.03)',
+              border: '1px solid var(--border)',
+              borderRadius: 12,
+              padding: '10px 12px 11px',
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                marginBottom: 9,
+                fontSize: 10.5,
+                fontWeight: 700,
+                letterSpacing: '0.05em',
+                color: 'var(--text-secondary)',
+              }}
+            >
+              <span>SHOT DIET vs {leagueTag}</span>
+              <span
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 4,
+                  fontWeight: 600,
+                  letterSpacing: '0.01em',
+                }}
+              >
+                <span
+                  style={{
+                    width: 2,
+                    height: 10,
+                    background: 'rgba(255,255,255,0.78)',
+                    borderRadius: 1,
+                    display: 'inline-block',
+                  }}
+                />
+                <span>{leagueLabel || 'League'} Avg</span>
+              </span>
             </div>
-            <div style={{ fontSize: 10.5, color: 'var(--text-secondary)' }}>
-              {item.att ? ((item.made / item.att) * 100).toFixed(1) : '0.0'}%
+
+            {/* Stacked bar with league average tick overlays */}
+            <div
+              style={{
+                position: 'relative',
+                height: 10,
+                marginBottom: 9,
+              }}
+            >
+              <div
+                style={{
+                  display: 'flex',
+                  width: '100%',
+                  height: '100%',
+                  borderRadius: 999,
+                  overflow: 'hidden',
+                  background: 'rgba(255,255,255,0.08)',
+                  gap: 2,
+                }}
+              >
+                {rimW > 0 && (
+                  <div
+                    style={{
+                      width: `${rimW}%`,
+                      background: 'linear-gradient(90deg, #dc2626, #ef4444)',
+                      height: '100%',
+                    }}
+                  />
+                )}
+                {midW > 0 && (
+                  <div
+                    style={{
+                      width: `${midW}%`,
+                      background: '#38bdf8',
+                      height: '100%',
+                    }}
+                  />
+                )}
+                {threeW > 0 && (
+                  <div
+                    style={{
+                      width: `${threeW}%`,
+                      background: 'linear-gradient(90deg, #f59e0b, #fbbf24)',
+                      height: '100%',
+                    }}
+                  />
+                )}
+              </div>
+
+              {/* League average boundary ticks */}
+              {[avgTick1, avgTick2].map((pos, idx) => (
+                <div
+                  key={idx}
+                  title={`League avg boundary: ${Math.round(pos)}%`}
+                  style={{
+                    position: 'absolute',
+                    left: `${Math.max(2, Math.min(98, pos))}%`,
+                    top: -3,
+                    bottom: -3,
+                    width: 2,
+                    transform: 'translateX(-50%)',
+                    background: 'rgba(255, 255, 255, 0.9)',
+                    borderRadius: 2,
+                    boxShadow: '0 0 4px rgba(0,0,0,0.85)',
+                    pointerEvents: 'none',
+                  }}
+                />
+              ))}
+            </div>
+
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: 6,
+                fontSize: 11.5,
+                fontVariantNumeric: 'tabular-nums',
+              }}
+            >
+              {[
+                {
+                  label: 'Paint',
+                  pct: rimW,
+                  delta: rimW - leagueBaseline.diet.rimPct,
+                  dot: '#ef4444',
+                },
+                {
+                  label: 'Mid',
+                  pct: midW,
+                  delta: midW - leagueBaseline.diet.midPct,
+                  dot: '#38bdf8',
+                },
+                {
+                  label: '3PT',
+                  pct: threeW,
+                  delta: threeW - leagueBaseline.diet.threePct,
+                  dot: '#f59e0b',
+                },
+              ].map((seg) => (
+                <div
+                  key={seg.label}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 4,
+                  }}
+                >
+                  <span
+                    style={{
+                      width: 6,
+                      height: 6,
+                      borderRadius: 99,
+                      background: seg.dot,
+                      flexShrink: 0,
+                    }}
+                  />
+                  <span style={{ color: 'var(--text-secondary)' }}>
+                    {seg.label}
+                  </span>
+                  <strong style={{ color: 'var(--text)' }}>
+                    {Math.round(seg.pct)}%
+                  </strong>
+                  <span
+                    style={{
+                      fontSize: 10,
+                      color: 'var(--text-muted)',
+                    }}
+                  >
+                    ({seg.delta >= 0 ? '+' : ''}
+                    {Math.round(seg.delta)})
+                  </span>
+                </div>
+              ))}
             </div>
           </div>
-        ))}
+        </>
+      )}
+
+      {/* Standalone Automated Scouting Summary (when scorecard is off, e.g., Game Shot Chart) */}
+      {!showEfficiencyAnalytics && insightsCard}
+
+      {/* Shooting Summary Tiles */}
+      {!hideSummaryTiles && (
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(3, 1fr)',
+            gap: 6,
+            fontVariantNumeric: 'tabular-nums',
+          }}
+        >
+          {[
+            { label: 'FG', made: madeCount, att: attCount },
+            { label: '2PT', made: twoMade, att: twoAtt },
+            { label: '3PT', made: threeMade, att: threeAtt },
+          ].map((item) => (
+            <div
+              key={item.label}
+              style={{
+                background: compact ? 'rgba(255,255,255,0.04)' : 'var(--surface)',
+                border: '1px solid var(--border)',
+                borderRadius: 10,
+                padding: compact ? '7px 6px' : '9px',
+                textAlign: 'center',
+              }}
+            >
+              <div style={{ fontSize: 10.5, color: 'var(--text-secondary)' }}>
+                {item.label}
+              </div>
+              <div style={{ fontSize: compact ? 14 : 15.5, fontWeight: 800 }}>
+                {item.made}-{item.att}
+              </div>
+              <div style={{ fontSize: 10.5, color: 'var(--text-secondary)' }}>
+                {item.att ? ((item.made / item.att) * 100).toFixed(1) : '0.0'}%
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+
+  if (splitDesktop) {
+    return (
+      <div className="court-split-grid">
+        <div className="court-split-left">{primaryVisual}</div>
+        <div className="court-split-right">
+          {analyticsAndSplits}
+          {rightFooter}
+        </div>
       </div>
+    );
+  }
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: compact ? 8 : 11 }}>
+      {primaryVisual}
+      {analyticsAndSplits}
+      {rightFooter}
     </div>
   );
 }

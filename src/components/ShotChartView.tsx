@@ -1,15 +1,29 @@
 import { useMemo, useState } from 'react';
 import { formatPeriodShort, normalizeTeamGlowColor } from '../api';
-import type { FixtureDetailData } from '../types';
+import type { FixtureDetailData, FixtureSummary } from '../types';
 import { CourtShotPlot } from './CourtShotPlot';
-import { extractNormalizedShots } from '../seasonShots';
+import { extractNormalizedShots, getCachedLeagueBaseline } from '../seasonShots';
+import type { LeagueBaselineSnapshot } from '../shotZones';
 
 interface ShotChartViewProps {
   pbpDetail: FixtureDetailData | null;
   loading: boolean;
+  websiteId?: string;
+  seasonId?: string;
+  leagueGames?: FixtureSummary[];
+  leagueShortName?: string;
+  serverBaselineSnapshot?: LeagueBaselineSnapshot | null;
 }
 
-export function ShotChartView({ pbpDetail, loading }: ShotChartViewProps) {
+export function ShotChartView({
+  pbpDetail,
+  loading,
+  websiteId,
+  seasonId,
+  leagueGames = [],
+  leagueShortName,
+  serverBaselineSnapshot,
+}: ShotChartViewProps) {
   const [teamFilter, setTeamFilter] = useState<'all' | 'home' | 'away'>('all');
   const [outcomeFilter, setOutcomeFilter] = useState<'all' | 'made' | 'missed'>('all');
   const [periodFilter, setPeriodFilter] = useState<number | 'all'>('all');
@@ -26,6 +40,15 @@ export function ShotChartView({ pbpDetail, loading }: ShotChartViewProps) {
   const awayColor = normalizeTeamGlowColor(away?.colors?.primary, '#38bdf8');
 
   const allShots = useMemo(() => extractNormalizedShots(pbpDetail), [pbpDetail]);
+  const leagueBaseline = useMemo(
+    () =>
+      getCachedLeagueBaseline(leagueGames, {
+        websiteId,
+        seasonId,
+        serverSnapshot: serverBaselineSnapshot,
+      }),
+    [leagueGames, websiteId, seasonId, serverBaselineSnapshot]
+  );
 
   const periods = useMemo(() => {
     const ids = Array.from(new Set(allShots.map((s) => s.periodId))).sort((a, b) => a - b);
@@ -56,6 +79,15 @@ export function ShotChartView({ pbpDetail, loading }: ShotChartViewProps) {
       return true;
     });
   }, [allShots, teamFilter, outcomeFilter, periodFilter, playerFilter, home, away]);
+
+  const activeSubjectName = useMemo(() => {
+    if (playerFilter !== 'all') {
+      return playersInShots.find((p) => p.id === playerFilter)?.name;
+    }
+    if (teamFilter === 'home') return home?.name;
+    if (teamFilter === 'away') return away?.name;
+    return undefined;
+  }, [playerFilter, playersInShots, teamFilter, home, away]);
 
   if (loading && !pbpDetail) {
     return (
@@ -170,6 +202,10 @@ export function ShotChartView({ pbpDetail, loading }: ShotChartViewProps) {
           homeCode={home?.code || home?.name || 'HOME'}
           awayCode={away?.code || away?.name || 'AWAY'}
           showTeamLegend={true}
+          leagueBaseline={leagueBaseline}
+          leagueLabel={leagueShortName}
+          subjectName={activeSubjectName}
+          showInsights={teamFilter !== 'all' || playerFilter !== 'all'}
         />
       </div>
     </div>

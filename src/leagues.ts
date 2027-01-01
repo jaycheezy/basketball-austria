@@ -1,5 +1,6 @@
 export interface LeagueConfig {
   key: string;
+  slug: string;
   name: string;
   shortName: string;
   websiteId: string;
@@ -11,6 +12,7 @@ export interface LeagueConfig {
 export const LEAGUES: LeagueConfig[] = [
   {
     key: '260',
+    slug: 'bsl',
     name: 'win2day Basketball Superliga',
     shortName: 'BSL',
     websiteId: '260',
@@ -19,6 +21,7 @@ export const LEAGUES: LeagueConfig[] = [
   },
   {
     key: '261',
+    slug: 'bdsl',
     name: 'win2day Damen Superliga',
     shortName: 'BDSL',
     websiteId: '261',
@@ -27,6 +30,7 @@ export const LEAGUES: LeagueConfig[] = [
   },
   {
     key: '262',
+    slug: 'b2l',
     name: 'Basketball Zweite Liga',
     shortName: 'B2L',
     websiteId: '262',
@@ -35,6 +39,7 @@ export const LEAGUES: LeagueConfig[] = [
   },
   {
     key: '263',
+    slug: 'bd2l',
     name: 'Damen Zweite Liga',
     shortName: 'BD2L',
     websiteId: '263',
@@ -43,6 +48,7 @@ export const LEAGUES: LeagueConfig[] = [
   },
   {
     key: '265',
+    slug: 'dnl',
     name: 'Damen National League',
     shortName: 'DNL',
     websiteId: '265',
@@ -52,6 +58,7 @@ export const LEAGUES: LeagueConfig[] = [
   },
   {
     key: '267',
+    slug: 'cup',
     name: 'Cup Herren',
     shortName: 'Cup',
     websiteId: '267',
@@ -60,6 +67,7 @@ export const LEAGUES: LeagueConfig[] = [
   },
   {
     key: '266',
+    slug: 'damen-cup',
     name: 'Cup Damen',
     shortName: 'Damen Cup',
     websiteId: '266',
@@ -68,6 +76,7 @@ export const LEAGUES: LeagueConfig[] = [
   },
   {
     key: '264',
+    slug: 'supercup',
     name: 'Supercup',
     shortName: 'Supercup',
     websiteId: '264',
@@ -76,6 +85,7 @@ export const LEAGUES: LeagueConfig[] = [
   },
   {
     key: '329',
+    slug: 'rbb',
     name: 'Rollstuhl Bundesliga',
     shortName: 'RBB',
     websiteId: '329',
@@ -84,6 +94,7 @@ export const LEAGUES: LeagueConfig[] = [
   },
   {
     key: 'sl19',
+    slug: 'sl19',
     name: 'SL19',
     shortName: 'SL19',
     websiteId: '236',
@@ -93,6 +104,7 @@ export const LEAGUES: LeagueConfig[] = [
   },
   {
     key: 'sl19w',
+    slug: 'sl19w',
     name: 'SL19 weiblich',
     shortName: 'SL19w',
     websiteId: '236',
@@ -102,6 +114,7 @@ export const LEAGUES: LeagueConfig[] = [
   },
   {
     key: 'sl16',
+    slug: 'sl16',
     name: 'SL16',
     shortName: 'SL16',
     websiteId: '236',
@@ -111,6 +124,7 @@ export const LEAGUES: LeagueConfig[] = [
   },
   {
     key: 'sl16w',
+    slug: 'sl16w',
     name: 'SL16 weiblich',
     shortName: 'SL16w',
     websiteId: '236',
@@ -121,3 +135,11 @@ export const LEAGUES: LeagueConfig[] = [
 ];
 
 export const DEFAULT_LEAGUE = LEAGUES[0];
+
+export function resolveLeagueByParam(param: string | null | undefined): LeagueConfig | undefined {
+  if (!param) return undefined;
+  const normalized = param.trim().toLowerCase();
+  return LEAGUES.find(
+    (l) => l.key.toLowerCase() === normalized || l.slug.toLowerCase() === normalized
+  );
+}
