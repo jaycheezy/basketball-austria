@@ -48,7 +48,7 @@ import {
   type ScoutingModalPlayer,
 } from './PlayerScoutingModal';
 import { ShareButton } from './ShareButton';
-import { TeamQuickStrip, TeamSelectPill } from './TeamSwitcher';
+import { TeamNameDropdown } from './TeamSwitcher';
 
 interface TeamScoutingViewProps {
   leagueKey?: string;
@@ -953,7 +953,7 @@ export function TeamScoutingView({
   return (
     <div>
       {/* Scouting Hero Header */}
-      <section className="hero-wrap">
+      <section className="hero-wrap team-detail-hero">
         <div
           className="hero-glow"
           style={{
@@ -977,20 +977,19 @@ export function TeamScoutingView({
               <ArrowLeft size={15} /> Back to Team
             </button>
 
-            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-              {onSwitchTeam && leagueTeams.length > 1 && (
-                <TeamSelectPill
-                  teams={leagueTeams}
-                  activeEntityId={entityId}
-                  onSelectTeam={onSwitchTeam}
-                />
-              )}
-              <ShareButton />
-            </div>
+            <ShareButton />
           </div>
 
           <div className="scouting-hero-body">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 14, minWidth: 0 }}>
+            <div
+              style={{
+                position: 'relative',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 14,
+                minWidth: 0,
+              }}
+            >
               {teamLogo && (
                 <img
                   src={teamLogo}
@@ -998,7 +997,7 @@ export function TeamScoutingView({
                   style={{ width: 44, height: 44, objectFit: 'contain', flexShrink: 0 }}
                 />
               )}
-              <div style={{ minWidth: 0 }}>
+              <div style={{ minWidth: 0, flex: 1 }}>
                 <div
                   style={{
                     display: 'inline-flex',
@@ -1014,10 +1013,19 @@ export function TeamScoutingView({
                 >
                   <Flame size={12} /> Team Scouting Report
                 </div>
-                <div style={{ fontSize: 18, fontWeight: 800, lineHeight: 1.2 }}>
-                  {teamName}
-                </div>
-                <div style={{ marginTop: 2, fontSize: 12, color: 'var(--text-secondary)' }}>
+                {onSwitchTeam && leagueTeams.length > 1 ? (
+                  <TeamNameDropdown
+                    teamName={teamName}
+                    teams={leagueTeams}
+                    activeEntityId={entityId}
+                    onSelectTeam={onSwitchTeam}
+                  />
+                ) : (
+                  <div style={{ fontSize: 18, fontWeight: 800, lineHeight: 1.2 }}>
+                    {teamName}
+                  </div>
+                )}
+                <div style={{ marginTop: 6, fontSize: 12, color: 'var(--text-secondary)' }}>
                   {standingRow
                     ? `#${standingRow.position} (${standingRow.results.wins}-${standingRow.results.losses})`
                     : ''}
@@ -1032,14 +1040,6 @@ export function TeamScoutingView({
                 </div>
               </div>
             </div>
-
-            {onSwitchTeam && leagueTeams.length > 1 && (
-              <TeamQuickStrip
-                teams={leagueTeams}
-                activeEntityId={entityId}
-                onSelectTeam={onSwitchTeam}
-              />
-            )}
           </div>
         </div>
       </section>
@@ -1597,37 +1597,29 @@ export function TeamScoutingView({
 
         {/* Low-Volume Active Players (under 20 FGA) */}
         {shotsResult && lowVolumePlayers.length > 0 && (
-          <>
-            <div
-              className="card"
-              style={{
-                padding: '10px 12px',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 10,
-                fontSize: 12,
-                color: 'var(--text-secondary)',
-              }}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <button
+              type="button"
+              className="card scouting-collapse-btn"
+              aria-expanded={showLowVolume}
+              onClick={() => setShowLowVolume((prev) => !prev)}
             >
-              <span>
-                {lowVolumePlayers.length}{' '}
-                {lowVolumePlayers.length === 1 ? 'player' : 'players'} under{' '}
-                {minFgaThreshold} FGA {showLowVolume ? 'shown' : 'hidden'}
+              <span className="scouting-collapse-label">
+                <span>Under {minFgaThreshold} FGA</span>
+                <span className="scouting-collapse-count">
+                  · {lowVolumePlayers.length}{' '}
+                  {lowVolumePlayers.length === 1 ? 'player' : 'players'}
+                </span>
               </span>
-              <button
-                type="button"
-                onClick={() => setShowLowVolume((prev) => !prev)}
-                style={{
-                  fontSize: 12,
-                  fontWeight: 700,
-                  color: '#60a5fa',
-                  whiteSpace: 'nowrap',
-                }}
-              >
-                {showLowVolume ? 'Hide' : 'Show all'}
-              </button>
-            </div>
+              <span className="scouting-collapse-action">
+                <span>{showLowVolume ? 'Hide' : 'Show'}</span>
+                <ChevronDown
+                  size={15}
+                  className={`scouting-collapse-chevron ${showLowVolume ? 'open' : ''}`}
+                  aria-hidden="true"
+                />
+              </span>
+            </button>
             {showLowVolume && (
               <div className="scouting-players-grid">
                 {lowVolumePlayers.map((player, idx) =>
@@ -1635,7 +1627,7 @@ export function TeamScoutingView({
                 )}
               </div>
             )}
-          </>
+          </div>
         )}
 
         {/* Former / No Longer on Roster Section (Collapsed by Default) */}
@@ -1643,35 +1635,25 @@ export function TeamScoutingView({
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             <button
               type="button"
-              className="card"
+              className="card scouting-collapse-btn"
               aria-expanded={formerExpanded}
               onClick={() => setFormerExpanded((prev) => !prev)}
-              style={{
-                width: '100%',
-                padding: '11px 12px',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 10,
-                fontSize: 12.5,
-                fontWeight: 600,
-                color: 'var(--text-secondary)',
-                textAlign: 'left',
-              }}
             >
-              <span>
-                No Longer on Roster · {formerRosterPlayers.length}{' '}
-                {formerRosterPlayers.length === 1 ? 'player' : 'players'}
+              <span className="scouting-collapse-label">
+                <span>No Longer on Roster</span>
+                <span className="scouting-collapse-count">
+                  · {formerRosterPlayers.length}{' '}
+                  {formerRosterPlayers.length === 1 ? 'player' : 'players'}
+                </span>
               </span>
-              <ChevronDown
-                size={15}
-                style={{
-                  flexShrink: 0,
-                  transform: formerExpanded ? 'rotate(180deg)' : 'rotate(0deg)',
-                  transition: 'transform 0.18s ease',
-                }}
-                aria-hidden="true"
-              />
+              <span className="scouting-collapse-action">
+                <span>{formerExpanded ? 'Hide' : 'Show'}</span>
+                <ChevronDown
+                  size={15}
+                  className={`scouting-collapse-chevron ${formerExpanded ? 'open' : ''}`}
+                  aria-hidden="true"
+                />
+              </span>
             </button>
             {formerExpanded && (
               <div className="scouting-players-grid">
