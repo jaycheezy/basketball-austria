@@ -1,0 +1,15 @@
+{
+  "name": "Basketball Austria Box Score",
+  "short_name": "ÖBV Scores",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#000000",
+  "theme_color": "#0a0a0c",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+# Dependencies & build output
+node_modules/
+dist/
+
+# Netlify local state
+.netlify/
+
+# Environment & local files
+.env
+.env.*
+*.local
+.DS_Store
