@@ -16,6 +16,7 @@ import {
   toSortableStatValue,
 } from '../api';
 import {
+  isSnapshotMatching,
   loadTeamSeasonShots,
   resolveBaselineWithFixtures,
   type TeamSeasonShotsResult,
@@ -48,7 +49,9 @@ import {
   type ScoutingModalPlayer,
 } from './PlayerScoutingModal';
 import { ShareButton } from './ShareButton';
+import { TeamEfficiencyCard } from './TeamEfficiencyCard';
 import { TeamNameDropdown } from './TeamSwitcher';
+import { computeLeagueTeamAnalytics } from '../teamAnalytics';
 
 interface TeamScoutingViewProps {
   leagueKey?: string;
@@ -297,7 +300,9 @@ export function TeamScoutingView({
       featuredHeaderCode === 'PTS' ||
       featuredHeaderCode === 'PPG' ||
       featuredHeaderCode === 'POINTSPERGAME' ||
+      featuredHeaderCode.includes('PUNKT') ||
       featuredHeaderName.includes('point') ||
+      featuredHeaderName.includes('punkt') ||
       featuredHeaderName.includes('scor');
 
     const featured = isScoringFeatured ? featuredCard?.items || [] : [];
@@ -458,10 +463,12 @@ export function TeamScoutingView({
     [activeRosterPlayers, minFgaThreshold]
   );
 
-  // Recompute baseline reactively if a matching server snapshot arrives after initial shot load
+  // Recompute baseline reactively only when a season-matched server snapshot arrives
   const effectiveBaseline = useMemo(() => {
     if (!shotsResult) return DEFAULT_LEAGUE_BASELINE;
-    if (!serverBaselineSnapshot) return shotsResult.leagueBaseline;
+    if (!isSnapshotMatching(serverBaselineSnapshot, websiteId, seasonId)) {
+      return shotsResult.leagueBaseline;
+    }
     return resolveBaselineWithFixtures({
       websiteId,
       seasonId,
@@ -470,6 +477,15 @@ export function TeamScoutingView({
       excludeEntityId: entityId,
     });
   }, [shotsResult, serverBaselineSnapshot, websiteId, seasonId, entityId]);
+
+  const leagueEfficiency = useMemo(
+    () =>
+      computeLeagueTeamAnalytics(serverBaselineSnapshot, {
+        websiteId,
+        seasonId,
+      }),
+    [serverBaselineSnapshot, websiteId, seasonId]
+  );
 
   const teamSummary = useMemo(() => {
     if (!shotsResult?.teamShots.length) return null;
@@ -598,6 +614,7 @@ export function TeamScoutingView({
             baseline: effectiveBaseline,
             metric,
             mode,
+            leagueLabel: leagueShortName,
           })
         : null;
 
@@ -1362,8 +1379,7 @@ export function TeamScoutingView({
                       {Math.round(seg.pct)}%
                     </strong>
                     <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>
-                      ({seg.delta >= 0 ? '+' : ''}
-                      {Math.round(seg.delta)})
+                      ({formatSignedNumber(seg.delta, 0)})
                     </span>
                   </div>
                 ))}
@@ -1663,6 +1679,16 @@ export function TeamScoutingView({
               </div>
             )}
           </div>
+        )}
+
+        {/* Team Efficiency & Four Factors (league-ranked from server baseline) */}
+        {leagueEfficiency && leagueEfficiency.teams[entityId] && (
+          <TeamEfficiencyCard
+            analytics={leagueEfficiency}
+            entityId={entityId}
+            leagueShortName={leagueShortName}
+            compact={true}
+          />
         )}
       </div>
 

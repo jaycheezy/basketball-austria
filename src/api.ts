@@ -1,4 +1,5 @@
 import pako from 'pako';
+import { getAppLanguage, getDateLocale, getSportradarLocale } from './i18n';
 import type {
   EntityDetailData,
   FixtureDetailData,
@@ -13,6 +14,38 @@ import type {
 } from './types';
 
 const API_BASE = 'https://embed-api.eui.connect.sportradar.com/v1/embed';
+let englishLocaleUnsupported = false;
+
+function resolveEffectiveLocale(explicitLocale?: string): string {
+  const chosen = explicitLocale || getSportradarLocale();
+  if (englishLocaleUnsupported && chosen !== 'de-AT') {
+    return 'de-AT';
+  }
+  return chosen;
+}
+
+async function fetchWithLocaleFallback<T>(
+  buildUrl: (locale: string) => string,
+  explicitLocale?: string,
+  signal?: AbortSignal
+): Promise<T> {
+  const primary = resolveEffectiveLocale(explicitLocale);
+  try {
+    return await fetchEmbedJson<T>(buildUrl(primary), signal);
+  } catch (err) {
+    // If Sportradar rejects a non-default locale (e.g. en-US on a de-AT-only site), fall back cleanly to de-AT.
+    if (
+      primary !== 'de-AT' &&
+      !signal?.aborted &&
+      err instanceof Error &&
+      /HTTP 4\d\d/.test(err.message)
+    ) {
+      englishLocaleUnsupported = true;
+      return fetchEmbedJson<T>(buildUrl('de-AT'), signal);
+    }
+    throw err;
+  }
+}
 
 export interface DecodedWidgetState {
   pageType: string;
@@ -115,16 +148,22 @@ export interface LeagueFixturesResult {
 export async function fetchLeagueFixtures(
   websiteId: string,
   seasonId?: string,
-  locale = 'de-AT',
+  locale?: string,
   options?: { strictSeason?: boolean; signal?: AbortSignal }
 ): Promise<LeagueFixturesResult> {
-  const qs = new URLSearchParams({ locale });
-  if (seasonId) qs.set('seasonId', seasonId);
-
-  const upcomingData = await fetchEmbedJson<{
+  const effectiveLocale = resolveEffectiveLocale(locale);
+  const upcomingData = await fetchWithLocaleFallback<{
     seasonId?: string;
     fixtures?: FixtureSummary[];
-  }>(`${API_BASE}/${websiteId}/fixtures?${qs.toString()}`, options?.signal);
+  }>(
+    (loc) => {
+      const qs = new URLSearchParams({ locale: loc });
+      if (seasonId) qs.set('seasonId', seasonId);
+      return `${API_BASE}/${websiteId}/fixtures?${qs.toString()}`;
+    },
+    effectiveLocale,
+    options?.signal
+  );
 
   if (options?.strictSeason && seasonId && upcomingData.seasonId && seasonId !== upcomingData.seasonId) {
     throw new Error('The schedule response did not match the requested season.');
@@ -136,15 +175,22 @@ export async function fetchLeagueFixtures(
 
   let results: FixtureSummary[] = [];
   if (resolvedSeasonId) {
-    const state = encodeWidgetState({
-      s: resolvedSeasonId,
-      l: locale,
-      z: 'RESULTS',
-    });
-    const resQs = new URLSearchParams({ locale, state });
     try {
-      const resultsData = await fetchEmbedJson<{ seasonId?: string; fixtures?: FixtureSummary[] }>(
-        `${API_BASE}/${websiteId}/fixtures?${resQs.toString()}`, options?.signal
+      const resultsData = await fetchWithLocaleFallback<{
+        seasonId?: string;
+        fixtures?: FixtureSummary[];
+      }>(
+        (loc) => {
+          const state = encodeWidgetState({
+            s: resolvedSeasonId,
+            l: loc,
+            z: 'RESULTS',
+          });
+          const resQs = new URLSearchParams({ locale: loc, state });
+          return `${API_BASE}/${websiteId}/fixtures?${resQs.toString()}`;
+        },
+        effectiveLocale,
+        options?.signal
       );
       if (options?.strictSeason && resultsData.seasonId && resultsData.seasonId !== resolvedSeasonId) {
         throw new Error('The results response did not match the requested season.');
@@ -181,28 +227,35 @@ export async function fetchFixtureDetail(
   websiteId: string,
   fixtureId: string,
   sub: 'statistics' | 'pbp' | 'analysis' | 'leaders' = 'statistics',
-  locale = 'de-AT',
+  locale?: string,
   signal?: AbortSignal
 ): Promise<FixtureDetailData> {
-  const qs = new URLSearchParams({
+  return fetchWithLocaleFallback<FixtureDetailData>(
+    (loc) => {
+      const qs = new URLSearchParams({
+        locale: loc,
+        fixtureId,
+        sub,
+      });
+      return `${API_BASE}/${websiteId}/fixture_detail?${qs.toString()}`;
+    },
     locale,
-    fixtureId,
-    sub,
-  });
-  return fetchEmbedJson<FixtureDetailData>(
-    `${API_BASE}/${websiteId}/fixture_detail?${qs.toString()}`, signal
+    signal
   );
 }
 
 export async function fetchStandings(
   websiteId: string,
   seasonId?: string,
-  locale = 'de-AT'
+  locale?: string
 ): Promise<StandingRow[]> {
-  const qs = new URLSearchParams({ locale });
-  if (seasonId) qs.set('seasonId', seasonId);
-  const data = await fetchEmbedJson<StandingsData>(
-    `${API_BASE}/${websiteId}/standings?${qs.toString()}`
+  const data = await fetchWithLocaleFallback<StandingsData>(
+    (loc) => {
+      const qs = new URLSearchParams({ locale: loc });
+      if (seasonId) qs.set('seasonId', seasonId);
+      return `${API_BASE}/${websiteId}/standings?${qs.toString()}`;
+    },
+    locale
   );
   return data.standings?.[0]?.rows || [];
 }
@@ -212,19 +265,22 @@ export async function fetchEntityDetail(
   entityId: string,
   seasonId: string | undefined,
   sub: 'summary' | 'roster' | 'fixtures' | 'statistics' = 'summary',
-  locale = 'de-AT'
+  locale?: string
 ): Promise<EntityDetailData> {
-  const qs = new URLSearchParams({ locale });
-  if (seasonId) {
-    qs.set(
-      'state',
-      encodeWidgetState({ s: seasonId, l: locale, e: entityId, z: sub })
-    );
-  } else {
-    qs.set('entityId', entityId);
-  }
-  return fetchEmbedJson<EntityDetailData>(
-    `${API_BASE}/${websiteId}/entity_detail?${qs.toString()}`
+  return fetchWithLocaleFallback<EntityDetailData>(
+    (loc) => {
+      const qs = new URLSearchParams({ locale: loc });
+      if (seasonId) {
+        qs.set(
+          'state',
+          encodeWidgetState({ s: seasonId, l: loc, e: entityId, z: sub })
+        );
+      } else {
+        qs.set('entityId', entityId);
+      }
+      return `${API_BASE}/${websiteId}/entity_detail?${qs.toString()}`;
+    },
+    locale
   );
 }
 
@@ -233,31 +289,37 @@ export async function fetchPersonDetail(
   personId: string,
   seasonId: string | undefined,
   sub: 'statistics' | 'log' = 'log',
-  locale = 'de-AT'
+  locale?: string
 ): Promise<PersonDetailData> {
-  const qs = new URLSearchParams({ locale });
-  if (seasonId) {
-    qs.set(
-      'state',
-      encodeWidgetState({ s: seasonId, l: locale, p: personId, z: sub })
-    );
-  } else {
-    qs.set('personId', personId);
-  }
-  return fetchEmbedJson<PersonDetailData>(
-    `${API_BASE}/${websiteId}/person_detail?${qs.toString()}`
+  return fetchWithLocaleFallback<PersonDetailData>(
+    (loc) => {
+      const qs = new URLSearchParams({ locale: loc });
+      if (seasonId) {
+        qs.set(
+          'state',
+          encodeWidgetState({ s: seasonId, l: loc, p: personId, z: sub })
+        );
+      } else {
+        qs.set('personId', personId);
+      }
+      return `${API_BASE}/${websiteId}/person_detail?${qs.toString()}`;
+    },
+    locale
   );
 }
 
 export async function fetchStatisticsLeaders(
   websiteId: string,
   seasonId?: string,
-  locale = 'de-AT'
+  locale?: string
 ): Promise<StatLeaderCategory[]> {
-  const qs = new URLSearchParams({ locale });
-  if (seasonId) qs.set('seasonId', seasonId);
-  const data = await fetchEmbedJson<{ statistics?: StatLeaderCategory[] }>(
-    `${API_BASE}/${websiteId}/statistics_leaders?${qs.toString()}`
+  const data = await fetchWithLocaleFallback<{ statistics?: StatLeaderCategory[] }>(
+    (loc) => {
+      const qs = new URLSearchParams({ locale: loc });
+      if (seasonId) qs.set('seasonId', seasonId);
+      return `${API_BASE}/${websiteId}/statistics_leaders?${qs.toString()}`;
+    },
+    locale
   );
   return data.statistics || [];
 }
@@ -265,12 +327,15 @@ export async function fetchStatisticsLeaders(
 export async function fetchStatisticsPersons(
   websiteId: string,
   seasonId?: string,
-  locale = 'de-AT'
+  locale?: string
 ): Promise<StatPersonsCategory[]> {
-  const qs = new URLSearchParams({ locale });
-  if (seasonId) qs.set('seasonId', seasonId);
-  const data = await fetchEmbedJson<{ statistics?: StatPersonsCategory[] }>(
-    `${API_BASE}/${websiteId}/statistics_persons?${qs.toString()}`
+  const data = await fetchWithLocaleFallback<{ statistics?: StatPersonsCategory[] }>(
+    (loc) => {
+      const qs = new URLSearchParams({ locale: loc });
+      if (seasonId) qs.set('seasonId', seasonId);
+      return `${API_BASE}/${websiteId}/statistics_persons?${qs.toString()}`;
+    },
+    locale
   );
   return data.statistics || [];
 }
@@ -306,10 +371,11 @@ export function formatTableStatValue(val: string | number | null | undefined): s
 }
 
 export function formatStatCategoryLabel(key: string, fallback?: string): string {
-  if (key === 'averages') return 'Averages';
-  if (key === 'shootingstatistics') return 'Shooting';
-  if (key === 'totals') return 'Totals';
-  if (key === 'summarystatistics') return 'Advanced';
+  const isDe = getAppLanguage() === 'de';
+  if (key === 'averages') return isDe ? 'Durchschnitt' : 'Averages';
+  if (key === 'shootingstatistics') return isDe ? 'Wurfquoten' : 'Shooting';
+  if (key === 'totals') return isDe ? 'Gesamt' : 'Totals';
+  if (key === 'summarystatistics') return isDe ? 'Erweitert' : 'Advanced';
   return fallback || key;
 }
 
@@ -385,14 +451,15 @@ export function formatPeriodShort(periodId: number): string {
 }
 
 export function formatDateTimeBadge(iso?: string | null): { date: string; time: string } {
-  if (!iso) return { date: 'TBD', time: '' };
+  const isDe = getAppLanguage() === 'de';
+  if (!iso) return { date: isDe ? 'Offen' : 'TBD', time: '' };
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return { date: iso.slice(0, 10), time: iso.slice(11, 16) };
-  const date = new Intl.DateTimeFormat('en-US', {
+  const date = new Intl.DateTimeFormat(getDateLocale(), {
     month: 'short',
     day: 'numeric',
   }).format(d);
-  const time = new Intl.DateTimeFormat('en-GB', {
+  const time = new Intl.DateTimeFormat('de-AT', {
     hour: '2-digit',
     minute: '2-digit',
     hour12: false,
@@ -501,11 +568,12 @@ export function formatPlayerMetaParts(p?: {
 }): string {
   if (!p) return '';
   const flag = getNationalityFlag(p.nationality);
+  const ageUnit = getAppLanguage() === 'de' ? 'J.' : 'y';
   const details = [
     p.bib ? `#${p.bib}` : null,
     p.position?.code || p.position?.name || null,
     p.height ? `${p.height} cm` : null,
-    p.age ? `${p.age}y` : null,
+    p.age ? `${p.age}${ageUnit}` : null,
   ].filter((x): x is string => Boolean(x));
 
   if (!flag) return details.join(' · ');

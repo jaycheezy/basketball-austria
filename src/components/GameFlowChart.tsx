@@ -5,6 +5,8 @@ import {
   normalizeTeamGlowColor,
   parseMinutesToSeconds,
 } from '../api';
+import { useI18n } from '../i18n';
+import { detectScoringRuns } from '../pbpAnalytics';
 import type { Competitor, FixtureDetailData } from '../types';
 
 interface GameFlowChartProps {
@@ -31,9 +33,17 @@ export function GameFlowChart({
   away,
 }: GameFlowChartProps) {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
+  const { msg } = useI18n();
 
   const homeColor = normalizeTeamGlowColor(home.colors?.primary, '#ef4444');
   const awayColor = normalizeTeamGlowColor(away.colors?.primary, '#3b82f6');
+
+  const scoringRuns = useMemo(
+    () =>
+      detectScoringRuns(pbpDetail, home.entityId, away.entityId, 7).slice(0, 5),
+    [pbpDetail, home.entityId, away.entityId]
+  );
 
   const { points, totalDuration, periodBoundaries, maxHomeLead, maxAwayLead } =
     useMemo(() => {
@@ -130,7 +140,7 @@ export function GameFlowChart({
   if (loading && !pbpDetail) {
     return (
       <div className="card">
-        <h3 className="card-title">Game Flow</h3>
+        <h3 className="card-title">{msg('Game Flow', 'Spielverlauf')}</h3>
         <div className="skeleton" style={{ height: 132 }} />
       </div>
     );
@@ -170,10 +180,15 @@ export function GameFlowChart({
         best = i;
       }
     }
+    setSelectedRunId(null);
     setHoverIdx(best);
   };
 
   const activePt = hoverIdx != null ? points[hoverIdx] : null;
+  const activeRun =
+    !activePt && selectedRunId
+      ? scoringRuns.find((r) => r.id === selectedRunId) || null
+      : null;
   const clipTopId = `flow-top-${home.entityId.slice(0, 6)}`;
   const clipBotId = `flow-bot-${away.entityId.slice(0, 6)}`;
 
@@ -189,7 +204,7 @@ export function GameFlowChart({
         }}
       >
         <h3 className="card-title" style={{ margin: 0 }}>
-          Game Flow
+          {msg('Game Flow', 'Spielverlauf')}
         </h3>
         <div
           style={{
@@ -243,6 +258,29 @@ export function GameFlowChart({
             <rect x="0" y={midY} width={W} height={H - midY} />
           </clipPath>
         </defs>
+
+        {/* Scoring run highlight bands */}
+        {scoringRuns.map((run) => {
+          const x1 = scaleX(run.startT);
+          const x2 = Math.max(x1 + 5, scaleX(run.endT));
+          const isSelected = activeRun?.id === run.id;
+          const runColor = run.side === 'home' ? homeColor : awayColor;
+          return (
+            <rect
+              key={run.id}
+              x={x1}
+              y={8}
+              width={x2 - x1}
+              height={H - 24}
+              rx={2}
+              fill={runColor}
+              fillOpacity={isSelected ? 0.24 : 0.08}
+              stroke={isSelected ? runColor : 'none'}
+              strokeOpacity={isSelected ? 0.65 : 0}
+              strokeWidth={1}
+            />
+          );
+        })}
 
         {/* Quarter dividers */}
         {periodBoundaries.map((b) => {
@@ -357,10 +395,64 @@ export function GameFlowChart({
               {away.code || 'AWY'}
             </strong>
           </>
+        ) : activeRun ? (
+          <>
+            <span style={{ color: activeRun.side === 'home' ? homeColor : awayColor, fontWeight: 700 }}>
+              {(activeRun.side === 'home' ? home.code || home.name : away.code || away.name)}{' '}
+              {activeRun.points}-0 {msg('run', 'Lauf')} · {formatPeriodShort(activeRun.startPeriodId)}{' '}
+              {activeRun.startClock}
+              {activeRun.endClock !== activeRun.startClock
+                ? `→${activeRun.endPeriodId !== activeRun.startPeriodId ? `${formatPeriodShort(activeRun.endPeriodId)} ` : ''}${activeRun.endClock}`
+                : ''}
+            </span>
+            <strong style={{ color: 'var(--text)' }}>
+              {activeRun.startHomeScore}–{activeRun.startAwayScore} →{' '}
+              {activeRun.endHomeScore}–{activeRun.endAwayScore}
+            </strong>
+          </>
         ) : (
-          <span>Drag across chart to inspect lead swings</span>
+          <span>
+            {msg(
+              'Drag across chart to inspect lead swings',
+              'Über die Grafik ziehen, um Führungswechsel zu prüfen'
+            )}
+          </span>
         )}
       </div>
+
+      {scoringRuns.length > 0 && (
+        <div
+          className="flow-runs-strip"
+          role="group"
+          aria-label={msg('Key scoring runs', 'Wichtige Läufe')}
+        >
+          <span className="flow-runs-label">{msg('Runs', 'Läufe')}</span>
+          {scoringRuns.map((run) => {
+            const isSelected = selectedRunId === run.id;
+            const teamCode =
+              run.side === 'home' ? home.code || 'HOM' : away.code || 'AWY';
+            const dotColor = run.side === 'home' ? homeColor : awayColor;
+            return (
+              <button
+                key={run.id}
+                type="button"
+                aria-pressed={isSelected}
+                className={`flow-run-chip ${isSelected ? 'active' : ''}`}
+                onClick={() => {
+                  setHoverIdx(null);
+                  setSelectedRunId((cur) => (cur === run.id ? null : run.id));
+                }}
+              >
+                <span className="flow-run-dot" style={{ background: dotColor }} />
+                <strong>
+                  {teamCode} {run.points}-0
+                </strong>
+                <span>{formatPeriodShort(run.startPeriodId)}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

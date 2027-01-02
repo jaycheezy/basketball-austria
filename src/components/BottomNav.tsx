@@ -1,4 +1,5 @@
 import { Award, BarChart3, CalendarDays, Trophy } from 'lucide-react';
+import { useI18n } from '../i18n';
 
 export type MainScreen =
   | 'games'
@@ -19,16 +20,21 @@ export function BottomNav({
   screen,
   onChangeScreen,
 }: BottomNavProps) {
+  const { msg } = useI18n();
+
   return (
     <div className="bottom-nav-wrap">
-      <nav className="bottom-nav" aria-label="Primary Navigation">
+      <nav
+        className="bottom-nav"
+        aria-label={msg('Primary Navigation', 'Hauptnavigation')}
+      >
         <button
           type="button"
           className={`bottom-nav-btn ${screen === 'games' ? 'active' : ''}`}
           onClick={() => onChangeScreen('games')}
         >
           <CalendarDays size={18} />
-          <span>Games</span>
+          <span>{msg('Games', 'Spiele')}</span>
         </button>
 
         <button
@@ -37,7 +43,7 @@ export function BottomNav({
           onClick={() => onChangeScreen('match')}
         >
           <BarChart3 size={18} />
-          <span>Box Score</span>
+          <span>{msg('Box Score', 'Boxscore')}</span>
         </button>
 
         <button
@@ -46,7 +52,7 @@ export function BottomNav({
           onClick={() => onChangeScreen('standings')}
         >
           <Trophy size={18} />
-          <span>Table</span>
+          <span>{msg('Table', 'Tabelle')}</span>
         </button>
 
         <button
@@ -55,7 +61,7 @@ export function BottomNav({
           onClick={() => onChangeScreen('leaders')}
         >
           <Award size={18} />
-          <span>Leaders</span>
+          <span>{msg('Leaders', 'Leader')}</span>
         </button>
       </nav>
     </div>

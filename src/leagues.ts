@@ -143,3 +143,7 @@ export function resolveLeagueByParam(param: string | null | undefined): LeagueCo
     (l) => l.key.toLowerCase() === normalized || l.slug.toLowerCase() === normalized
   );
 }
+
+export function isYouthLeague(param: string | null | undefined): boolean {
+  return resolveLeagueByParam(param)?.group === 'Youth (Nachwuchs)';
+}

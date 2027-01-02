@@ -11,8 +11,9 @@ import {
 } from './shotZones';
 
 const CACHE_PREFIX = 'ba_pbp_shots_v1:';
-const BASELINE_CACHE_PREFIX = 'ba_league_baseline_v1:';
+const BASELINE_CACHE_PREFIX = 'ba_league_baseline_v2:';
 const BASELINE_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours in localStorage
+const BASELINE_BACKFILL_TTL_MS = 90 * 1000; // 90s when server is still backfilling teamBox
 const MIN_COMPLETE_GAME_SHOTS = 20;
 const PROVISIONAL_SHOT_TTL_MS = 10 * 60 * 1000; // Retry empty/partial PBP after 10 minutes
 
@@ -37,10 +38,28 @@ export function extractNormalizedShots(
 ): NormalizedShot[] {
   if (!pbpDetail) return [];
   const out: NormalizedShot[] = [];
+  const seenEventIds = new Set<string>();
   for (const period of pbpDetail.periodData || []) {
     for (const ev of (period.events || []) as PlayByPlayEvent[]) {
       if (ev.eventType !== '2pt' && ev.eventType !== '3pt') continue;
-      if (ev.x == null || ev.y == null || !ev.entityId) continue;
+      if (!ev.entityId) continue;
+      if (ev.eventId) {
+        if (seenEventIds.has(ev.eventId)) continue;
+        seenEventIds.add(ev.eventId);
+      }
+      // Validate finite coordinates within Sportradar's 0..100 court grid
+      if (
+        typeof ev.x !== 'number' ||
+        typeof ev.y !== 'number' ||
+        !Number.isFinite(ev.x) ||
+        !Number.isFinite(ev.y) ||
+        ev.x < 0 ||
+        ev.x > 100 ||
+        ev.y < 0 ||
+        ev.y > 100
+      ) {
+        continue;
+      }
       // Never treat omitted/null outcome as a miss
       if (typeof ev.success !== 'boolean') continue;
 
@@ -60,6 +79,7 @@ export function extractNormalizedShots(
         periodId: ev.periodId,
         clock: ev.clock,
         desc: ev.desc,
+        subType: ev.eventSubType ?? null,
         scores: ev.scores,
         svgX: Math.max(4, Math.min(146, normY * 1.5)),
         svgY: Math.max(4, Math.min(136, normX * 2.8)),
@@ -144,7 +164,10 @@ export function isSnapshotMatching(
   websiteId: string,
   seasonId?: string
 ): snapshot is LeagueBaselineSnapshot {
-  if (!snapshot || snapshot.version !== 1 || !snapshot.zones || snapshot.totalShots <= 0) {
+  const hasUsableData =
+    Boolean(snapshot) &&
+    ((snapshot?.totalShots ?? 0) > 0 || (snapshot?.teamBoxGamesCount ?? 0) > 0);
+  if (!snapshot || snapshot.version !== 1 || !snapshot.zones || !hasUsableData) {
     return false;
   }
   if (snapshot.websiteId !== websiteId) return false;
@@ -152,6 +175,18 @@ export function isSnapshotMatching(
     return false;
   }
   return true;
+}
+
+function getClientBaselineTtl(snapshot: LeagueBaselineSnapshot): number {
+  if (
+    snapshot.finishedGamesTotal > 0 &&
+    (snapshot.teamBoxGamesCount ?? 0) === 0 &&
+    Object.keys(snapshot.teamBoxProvisionalFixtures || {}).length <
+      snapshot.finishedGamesTotal
+  ) {
+    return BASELINE_BACKFILL_TTL_MS;
+  }
+  return BASELINE_TTL_MS;
 }
 
 export function readCachedBaselineSnapshot(
@@ -162,8 +197,8 @@ export function readCachedBaselineSnapshot(
   const mem = memoryBaselineCache.get(key);
   if (
     mem &&
-    Date.now() - mem.fetchedAt < BASELINE_TTL_MS &&
-    isSnapshotMatching(mem.snapshot, websiteId, seasonId)
+    isSnapshotMatching(mem.snapshot, websiteId, seasonId) &&
+    Date.now() - mem.fetchedAt < getClientBaselineTtl(mem.snapshot)
   ) {
     return mem.snapshot;
   }
@@ -177,8 +212,8 @@ export function readCachedBaselineSnapshot(
     if (
       parsed?.snapshot &&
       parsed.fetchedAt &&
-      Date.now() - parsed.fetchedAt < BASELINE_TTL_MS &&
-      isSnapshotMatching(parsed.snapshot, websiteId, seasonId)
+      isSnapshotMatching(parsed.snapshot, websiteId, seasonId) &&
+      Date.now() - parsed.fetchedAt < getClientBaselineTtl(parsed.snapshot)
     ) {
       memoryBaselineCache.set(key, {
         snapshot: parsed.snapshot,
@@ -285,7 +320,7 @@ export function resolveBaselineWithFixtures(params: {
   const { websiteId, seasonId, serverSnapshot, shotsByFixture, excludeEntityId } =
     params;
 
-  if (isSnapshotMatching(serverSnapshot, websiteId, seasonId)) {
+  if (isSnapshotMatching(serverSnapshot, websiteId, seasonId) && serverSnapshot.totalShots > 0) {
     const knownIds = new Set(serverSnapshot.processedFixtureIds || []);
     const extraShots: NormalizedShot[] = [];
     for (const [fid, list] of shotsByFixture.entries()) {

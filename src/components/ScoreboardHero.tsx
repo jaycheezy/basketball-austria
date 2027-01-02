@@ -6,6 +6,7 @@ import {
   isGameLive,
   normalizeTeamGlowColor,
 } from '../api';
+import { useI18n } from '../i18n';
 import type { FixtureDetailData, FixtureSummary, StandingRow } from '../types';
 
 interface ScoreboardHeroProps {
@@ -23,6 +24,7 @@ export function ScoreboardHero({
   standingsByEntity,
   onOpenTeam,
 }: ScoreboardHeroProps) {
+  const { msg } = useI18n();
   const source = detail?.fixture || summary;
 
   if (!source) {
@@ -173,12 +175,12 @@ export function ScoreboardHero({
               </>
             ) : finished ? (
               <>
-                <span className="hero-status">Final</span>
+                <span className="hero-status">{msg('Final', 'Ende')}</span>
                 <span className="hero-substatus">{date}</span>
               </>
             ) : (
               <>
-                <span className="hero-status">{time || 'TBD'}</span>
+                <span className="hero-status">{time || msg('TBD', 'Offen')}</span>
                 <span className="hero-substatus">{date}</span>
               </>
             )}

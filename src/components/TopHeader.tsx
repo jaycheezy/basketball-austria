@@ -3,12 +3,14 @@ import {
   Check,
   ChevronDown,
   ChevronLeft,
+  Search,
 } from 'lucide-react';
 import {
   formatDateTimeBadge,
   isGameFinished,
   isGameLive,
 } from '../api';
+import { formatLeagueGroupLabel, useI18n } from '../i18n';
 import { LEAGUES, type LeagueConfig } from '../leagues';
 import type { FixtureSummary } from '../types';
 
@@ -19,6 +21,7 @@ interface TopHeaderProps {
   activeFixtureId: string | null;
   onSelectGame: (fixtureId: string) => void;
   onBackToGames: () => void;
+  onOpenSearch: () => void;
   showStrip: boolean;
 }
 
@@ -29,21 +32,23 @@ export function TopHeader({
   activeFixtureId,
   onSelectGame,
   onBackToGames,
+  onOpenSearch,
   showStrip,
 }: TopHeaderProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const pivotRef = useRef<HTMLButtonElement | null>(null);
   const leagueMenuRef = useRef<HTMLDivElement | null>(null);
   const [leagueOpen, setLeagueOpen] = useState(false);
+  const { lang, setLang, msg } = useI18n();
 
   const leagueGroups = useMemo(() => {
     const pro = LEAGUES.filter((l) => l.group === 'Pro & Cup');
     const youth = LEAGUES.filter((l) => l.group === 'Youth (Nachwuchs)');
     return [
-      { label: 'Pro & Cup', items: pro },
-      { label: 'Youth (Nachwuchs)', items: youth },
+      { label: formatLeagueGroupLabel('Pro & Cup', lang), items: pro },
+      { label: formatLeagueGroupLabel('Youth (Nachwuchs)', lang), items: youth },
     ].filter((g) => g.items.length > 0);
-  }, []);
+  }, [lang]);
 
   useEffect(() => {
     if (!leagueOpen) return;
@@ -105,8 +110,8 @@ export function TopHeader({
           type="button"
           className="circle-btn"
           onClick={onBackToGames}
-          aria-label="Back to Games"
-          title="Games & Schedule"
+          aria-label={msg('Back to Games', 'Zurück zu den Spielen')}
+          title={msg('Games & Schedule', 'Spiele & Spielplan')}
         >
           <ChevronLeft size={20} />
         </button>
@@ -117,7 +122,10 @@ export function TopHeader({
             className={`league-trigger ${leagueOpen ? 'open' : ''}`}
             aria-haspopup="listbox"
             aria-expanded={leagueOpen}
-            aria-label={`Select league (${league.name})`}
+            aria-label={msg(
+              `Select league (${league.name})`,
+              `Liga wählen (${league.name})`
+            )}
             onClick={() => setLeagueOpen((prev) => !prev)}
           >
             <span className="league-trigger-label">{league.name}</span>
@@ -132,7 +140,7 @@ export function TopHeader({
             <div
               className="league-dropdown-menu"
               role="listbox"
-              aria-label="Select league"
+              aria-label={msg('Select league', 'Liga wählen')}
             >
               {leagueGroups.map((group) => (
                 <div key={group.label} className="league-dropdown-group">
@@ -165,7 +173,45 @@ export function TopHeader({
           )}
         </div>
 
-        <div className="top-bar-spacer" aria-hidden="true" />
+        <div className="top-bar-actions">
+          <div
+            className="lang-toggle"
+            role="group"
+            aria-label={msg('Language', 'Sprache')}
+          >
+            <button
+              type="button"
+              className={`lang-toggle-btn ${lang === 'de' ? 'active' : ''}`}
+              aria-pressed={lang === 'de'}
+              onClick={() => setLang('de')}
+              title="Deutsch (Österreich)"
+            >
+              DE
+            </button>
+            <button
+              type="button"
+              className={`lang-toggle-btn ${lang === 'en' ? 'active' : ''}`}
+              aria-pressed={lang === 'en'}
+              onClick={() => setLang('en')}
+              title="English"
+            >
+              EN
+            </button>
+          </div>
+
+          <button
+            type="button"
+            className="circle-btn"
+            onClick={onOpenSearch}
+            aria-label={msg(
+              'Search players, teams, and games',
+              'Spieler, Teams und Spiele suchen'
+            )}
+            title={msg('Search (⌘K or /)', 'Suche (⌘K oder /)')}
+          >
+            <Search size={18} />
+          </button>
+        </div>
       </div>
 
       {showStrip && visibleGames.length > 0 && (
@@ -221,7 +267,11 @@ export function TopHeader({
                     <div
                       className={`chip-status-col ${live ? 'live' : ''}`}
                     >
-                      {live ? 'LIVE' : finished ? 'Final' : time || date}
+                      {live
+                        ? 'LIVE'
+                        : finished
+                        ? msg('Final', 'Ende')
+                        : time || date}
                     </div>
                   </button>
                 </Fragment>

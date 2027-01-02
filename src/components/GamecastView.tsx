@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowRight, Calendar, ChevronDown, MapPin, Users } from 'lucide-react';
+import { ArrowRight, Calendar, ChevronDown, MapPin, Share2, Users } from 'lucide-react';
 import {
   formatDateTimeBadge,
   formatPeriodShort,
@@ -7,6 +7,7 @@ import {
   isGameLive,
   normalizeTeamGlowColor,
 } from '../api';
+import { useI18n } from '../i18n';
 import type {
   Competitor,
   FixtureDetailData,
@@ -16,12 +17,18 @@ import type {
 import { CourtShotPlot } from './CourtShotPlot';
 import { extractNormalizedShots } from '../seasonShots';
 import { GameFlowChart } from './GameFlowChart';
+import { GameHighlightCard } from './HighlightsSection';
 import { ScoutMatchupPill } from './MatchupScoutingView';
+import {
+  matchVideosForFixture,
+  type YouTubeHighlightVideo,
+} from '../youtubeHighlights';
 
 interface GamecastViewProps {
   detail: FixtureDetailData;
   pbpDetail: FixtureDetailData | null;
   pbpLoading: boolean;
+  highlightVideos?: YouTubeHighlightVideo[];
   onEnsurePbp: () => void;
   standingsByEntity: Record<string, StandingRow>;
   latestFinishedGameId?: string;
@@ -29,6 +36,7 @@ interface GamecastViewProps {
   onOpenMatchup?: () => void;
   onSwitchTab: (tab: 'boxscore' | 'pbp' | 'teamstats' | 'shotchart') => void;
   onSelectPlayer: (player: PlayerBoxRow, team: Competitor) => void;
+  onShareGameCard?: (player: PlayerBoxRow, team: Competitor) => void;
   onOpenTeam: (entityId: string) => void;
 }
 
@@ -36,6 +44,7 @@ export function GamecastView({
   detail,
   pbpDetail,
   pbpLoading,
+  highlightVideos = [],
   onEnsurePbp,
   standingsByEntity,
   latestFinishedGameId,
@@ -43,10 +52,12 @@ export function GamecastView({
   onOpenMatchup,
   onSwitchTab,
   onSelectPlayer,
+  onShareGameCard,
   onOpenTeam,
 }: GamecastViewProps) {
   const [expandedPlayers, setExpandedPlayers] = useState<Record<string, boolean>>({});
   const allShots = useMemo(() => extractNormalizedShots(pbpDetail), [pbpDetail]);
+  const { msg } = useI18n();
 
   const togglePlayerExpand = (personId: string) => {
     const nextOpen = !expandedPlayers[personId];
@@ -92,18 +103,30 @@ export function GamecastView({
   const homeEntity = statsRoot?.home?.entity;
   const awayEntity = statsRoot?.away?.entity;
 
+  const matchedHighlights = useMemo(
+    () =>
+      isGameFinished(fixture.status)
+        ? matchVideosForFixture(highlightVideos, fixture)
+        : [],
+    [highlightVideos, fixture]
+  );
+
   return (
     <div className="section-stack">
       {/* Scheduled game callout */}
       {!hasStats && !isGameFinished(fixture.status) && (
         <div className="card" style={{ borderColor: 'rgba(59, 130, 246, 0.35)' }}>
           <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 6 }}>
-            <div style={{ fontSize: 15, fontWeight: 700 }}>Matchup Preview · {date} at {time}</div>
+            <div style={{ fontSize: 15, fontWeight: 700 }}>
+              {msg(`Matchup Preview · ${date} at ${time}`, `Vorschau · ${date}, ${time} Uhr`)}
+            </div>
             {onOpenMatchup && !isGameLive(fixture.status) && <ScoutMatchupPill onClick={onOpenMatchup} />}
           </div>
           <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginBottom: 12 }}>
-            This fixture has not tipped off yet, so live box score and play-by-play stats
-            are not populated.
+            {msg(
+              'This fixture has not tipped off yet, so live box score and play-by-play stats are not populated.',
+              'Dieses Spiel hat noch nicht begonnen — Boxscore und Play-by-Play werden nach Spielbeginn geladen.'
+            )}
           </div>
           {latestFinishedGameId && latestFinishedGameId !== fixture.fixtureId && (
             <button
@@ -111,7 +134,7 @@ export function GamecastView({
               className="primary-btn"
               onClick={() => onJumpToGame(latestFinishedGameId)}
             >
-              View Latest Completed Box Score
+              {msg('View Latest Completed Box Score', 'Letzten abgeschlossenen Boxscore ansehen')}
             </button>
           )}
         </div>
@@ -120,7 +143,7 @@ export function GamecastView({
       {/* Quarter Linescore */}
       {periodData.length > 0 && (
         <div className="card">
-          <h3 className="card-title">Linescore</h3>
+          <h3 className="card-title">{msg('Linescore', 'Viertelstände')}</h3>
           <table className="linescore-table">
             <thead>
               <tr>
@@ -128,7 +151,7 @@ export function GamecastView({
                 {periodData.map((p) => (
                   <th key={p.periodId}>{formatPeriodShort(p.periodId)}</th>
                 ))}
-                <th>T</th>
+                <th>{msg('T', 'Ges')}</th>
               </tr>
             </thead>
             <tbody>
@@ -161,6 +184,14 @@ export function GamecastView({
         />
       )}
 
+      {/* Matched YouTube Highlights & Official Recap */}
+      {matchedHighlights.length > 0 && (
+        <GameHighlightCard
+          key={fixture.fixtureId}
+          videos={matchedHighlights}
+        />
+      )}
+
       {/* Top Performers */}
       {(topHome || topAway) && (
         <div className="card">
@@ -173,7 +204,7 @@ export function GamecastView({
             }}
           >
             <h3 className="card-title" style={{ margin: 0 }}>
-              Top Performers
+              {msg('Top Performers', 'Top-Spieler')}
             </h3>
             <button
               type="button"
@@ -187,7 +218,7 @@ export function GamecastView({
               }}
               onClick={() => onSwitchTab('boxscore')}
             >
-              Full Box Score <ArrowRight size={13} />
+              {msg('Full Box Score', 'Kompletter Boxscore')} <ArrowRight size={13} />
             </button>
           </div>
 
@@ -337,17 +368,33 @@ export function GamecastView({
                               color: 'var(--text-secondary)',
                             }}
                           >
-                            No field-goal shot coordinates recorded for {player.personName}.
+                            {msg(
+                              `No field-goal shot coordinates recorded for ${player.personName}.`,
+                              `Keine Wurfkoordinaten für ${player.personName} erfasst.`
+                            )}
                           </div>
                         )}
 
                         <div
                           style={{
                             display: 'flex',
-                            justifyContent: 'flex-end',
+                            alignItems: 'center',
+                            justifyContent: onShareGameCard ? 'space-between' : 'flex-end',
+                            gap: 10,
                             marginTop: 10,
                           }}
                         >
+                          {onShareGameCard && (
+                            <button
+                              type="button"
+                              className="share-card-trigger-btn"
+                              onClick={() => onShareGameCard(player, team)}
+                              style={{ padding: '6px 10px', fontSize: 12 }}
+                            >
+                              <Share2 size={13} />
+                              <span>{msg('Share Game Card', 'Spielkarte teilen')}</span>
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => onSelectPlayer(player, team)}
@@ -360,7 +407,7 @@ export function GamecastView({
                               gap: 4,
                             }}
                           >
-                            Full Player Stats <ArrowRight size={13} />
+                            {msg('Full Player Stats', 'Alle Spieler-Stats')} <ArrowRight size={13} />
                           </button>
                         </div>
                       </div>
@@ -384,7 +431,7 @@ export function GamecastView({
             }}
           >
             <h3 className="card-title" style={{ margin: 0 }}>
-              Team Comparison
+              {msg('Team Comparison', 'Teamvergleich')}
             </h3>
             <button
               type="button"
@@ -398,7 +445,7 @@ export function GamecastView({
               }}
               onClick={() => onSwitchTab('teamstats')}
             >
-              All Team Stats <ArrowRight size={13} />
+              {msg('All Team Stats', 'Alle Team-Stats')} <ArrowRight size={13} />
             </button>
           </div>
 
@@ -434,7 +481,7 @@ export function GamecastView({
               pct: false,
             },
             {
-              label: 'Turnovers',
+              label: msg('Turnovers', 'Ballverluste'),
               lv: homeEntity.turnovers ?? 0,
               rv: awayEntity.turnovers ?? 0,
               pct: false,
@@ -481,7 +528,7 @@ export function GamecastView({
       {/* Season Form Comparison (useful for both Scheduled & Final!) */}
       {(homeStanding || awayStanding) && (
         <div className="card">
-          <h3 className="card-title">Season Context</h3>
+          <h3 className="card-title">{msg('Season Context', 'Saisonform')}</h3>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             {[
               { team: home, st: homeStanding },
@@ -549,7 +596,27 @@ export function GamecastView({
 
       {/* Game Info */}
       <div className="card">
-        <h3 className="card-title">Game Details</h3>
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 8,
+            flexWrap: 'wrap',
+            marginBottom: 10,
+          }}
+        >
+          <h3 className="card-title" style={{ margin: 0 }}>
+            {msg('Game Details', 'Spieldetails')}
+          </h3>
+          {onOpenMatchup && isGameFinished(fixture.status) && (
+            <ScoutMatchupPill
+              onClick={onOpenMatchup}
+              label={msg('Pre-game scout', 'Matchup-Scouting')}
+              subtle
+            />
+          )}
+        </div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 9, fontSize: 13 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: 'var(--text-secondary)' }}>
             <Calendar size={15} />
@@ -567,13 +634,13 @@ export function GamecastView({
             <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8, color: 'var(--text-secondary)' }}>
               <Users size={15} style={{ marginTop: 2, flexShrink: 0 }} />
               <span>
-                Coaches: {[homeCoach?.name, awayCoach?.name].filter(Boolean).join(' · ')}
+                {msg('Coaches', 'Trainer')}: {[homeCoach?.name, awayCoach?.name].filter(Boolean).join(' · ')}
               </span>
             </div>
           )}
           {officials.length > 0 && (
             <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', paddingTop: 2 }}>
-              Officials: {officials.map((o) => o.name).join(', ')}
+              {msg('Officials', 'Schiedsrichter')}: {officials.map((o) => o.name).join(', ')}
             </div>
           )}
         </div>

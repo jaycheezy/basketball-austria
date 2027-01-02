@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, ChevronRight, Flame } from 'lucide-react';
+import { ArrowLeft, ArrowUpRight, ChevronRight, Flame } from 'lucide-react';
 import {
   extractIdFromWidgetLink,
   fetchEntityDetail,
@@ -12,8 +12,11 @@ import {
   normalizeTeamGlowColor,
   toSortableStatValue,
 } from '../api';
+import { useI18n } from '../i18n';
 import type { ViewMetaOverride } from '../metadata';
 import type { TeamTab } from '../routing';
+import type { LeagueBaselineSnapshot } from '../shotZones';
+import { computeLeagueTeamAnalytics, formatStreak } from '../teamAnalytics';
 import type {
   EntityDetailData,
   EntityRosterPlayer,
@@ -21,18 +24,28 @@ import type {
   StandingRow,
 } from '../types';
 import { ShareButton } from './ShareButton';
+import { HighlightsShelf } from './HighlightsSection';
+import { TeamEfficiencyCard } from './TeamEfficiencyCard';
 import { TeamNameDropdown } from './TeamSwitcher';
+import {
+  matchVideosForTeam,
+  type YouTubeHighlightVideo,
+} from '../youtubeHighlights';
 
 interface TeamDetailViewProps {
   websiteId: string;
   entityId: string;
   seasonId?: string;
+  leagueShortName?: string;
   standingRow?: StandingRow;
   leagueTeams?: LeagueTeamOption[];
+  serverBaselineSnapshot?: LeagueBaselineSnapshot | null;
+  highlightVideos?: YouTubeHighlightVideo[];
   initialTab?: TeamTab;
   onTabChange?: (tab: TeamTab) => void;
   onMetaChange?: (meta: ViewMetaOverride) => void;
   onSelectGame: (fixtureId: string) => void;
+  onOpenMatchup?: (fixtureId: string, teamId?: string) => void;
   onOpenPerson: (personId: string) => void;
   onOpenScouting: () => void;
   onSwitchTeam?: (entityId: string) => void;
@@ -43,12 +56,16 @@ export function TeamDetailView({
   websiteId,
   entityId,
   seasonId,
+  leagueShortName,
   standingRow,
   leagueTeams = [],
+  serverBaselineSnapshot,
+  highlightVideos = [],
   initialTab = 'summary',
   onTabChange,
   onMetaChange,
   onSelectGame,
+  onOpenMatchup,
   onOpenPerson,
   onOpenScouting,
   onSwitchTeam,
@@ -61,13 +78,14 @@ export function TeamDetailView({
   const [statCatIdx, setStatCatIdx] = useState(0);
   const [sortIdx, setSortIdx] = useState<number>(0);
   const [sortDir, setSortDir] = useState<'desc' | 'asc'>('desc');
+  const { lang, msg } = useI18n();
 
   useEffect(() => {
     setCache({});
     setTab(initialTab);
     setStatCatIdx(0);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [entityId, websiteId, seasonId]);
+  }, [entityId, websiteId, seasonId, lang]);
 
   useEffect(() => {
     setTab(initialTab);
@@ -129,6 +147,24 @@ export function TeamDetailView({
   }, [onMetaChange, teamName, banner?.color]);
 
   const summary = cache.summary?.team?.summary;
+  const leagueAnalytics = useMemo(
+    () =>
+      computeLeagueTeamAnalytics(serverBaselineSnapshot, {
+        websiteId,
+        seasonId,
+      }),
+    [serverBaselineSnapshot, websiteId, seasonId]
+  );
+  const heroStreak = standingRow
+    ? formatStreak(standingRow.results.streak, standingRow.results.resultString)
+    : null;
+  const teamVideos = useMemo(
+    () =>
+      teamName && teamName !== 'Team'
+        ? matchVideosForTeam(highlightVideos, teamName, 10)
+        : [],
+    [highlightVideos, teamName]
+  );
   const roster = cache.roster?.team?.roster;
   const rosterById = useMemo(() => {
     const map: Record<string, EntityRosterPlayer> = {};
@@ -183,7 +219,7 @@ export function TeamDetailView({
                 color: 'var(--text-secondary)',
               }}
             >
-              <ArrowLeft size={15} /> Back
+              <ArrowLeft size={15} /> {msg('Back', 'Zurück')}
             </button>
 
             <ShareButton />
@@ -219,7 +255,8 @@ export function TeamDetailView({
                     marginTop: 4,
                     display: 'flex',
                     alignItems: 'center',
-                    gap: 10,
+                    flexWrap: 'wrap',
+                    gap: 8,
                     fontSize: 12.5,
                     color: 'var(--text-secondary)',
                   }}
@@ -228,6 +265,11 @@ export function TeamDetailView({
                     #{standingRow.position} · {standingRow.results.wins}-
                     {standingRow.results.losses} ({standingRow.results.standingPoints} pts)
                   </span>
+                  {heroStreak && heroStreak.type !== 'none' && (
+                    <span className={`streak-badge ${heroStreak.type}`}>
+                      {heroStreak.text}
+                    </span>
+                  )}
                   <div className="form-dots">
                     {(standingRow.results.resultString || '')
                       .slice(-5)
@@ -247,10 +289,10 @@ export function TeamDetailView({
       <div className="tabs-bar" role="tablist">
         {(
           [
-            ['summary', 'Overview'],
-            ['roster', 'Roster'],
-            ['fixtures', 'Schedule'],
-            ['statistics', 'Stats'],
+            ['summary', msg('Overview', 'Übersicht')],
+            ['roster', msg('Roster', 'Kader')],
+            ['fixtures', msg('Schedule', 'Spielplan')],
+            ['statistics', msg('Stats', 'Statistiken')],
           ] as Array<[TeamTab, string]>
         ).map(([id, label]) => (
           <button
@@ -286,16 +328,16 @@ export function TeamDetailView({
             summary.featuredFixtures?.last ||
             summary.featuredFixtures?.next) && (
             <div className="card">
-              <h3 className="card-title">Recent & Next Game</h3>
+              <h3 className="card-title">{msg('Recent & Next Game', 'Letztes & Nächstes Spiel')}</h3>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 {[
                   {
-                    label: 'Last Result',
+                    label: msg('Last Result', 'Letztes Spiel'),
                     fx:
                       summary.featuredFixtures?.previous ||
                       summary.featuredFixtures?.last,
                   },
-                  { label: 'Next Up', fx: summary.featuredFixtures?.next },
+                  { label: msg('Next Up', 'Nächstes Spiel'), fx: summary.featuredFixtures?.next },
                 ]
                   .filter((x) => x.fx && x.fx.fixtureId)
                   .map(({ label, fx }) => {
@@ -309,53 +351,81 @@ export function TeamDetailView({
                       typeof fx.venue === 'string'
                         ? fx.venue
                         : fx.venue?.name || '';
+                    const isNext = label === 'Next Up';
+                    const canScout =
+                      Boolean(onOpenMatchup) &&
+                      Boolean(fx.fixtureId) &&
+                      Boolean(h?.entityId && a?.entityId && h.entityId !== a.entityId) &&
+                      Boolean(fx.startTimeLocal || fx.startTimeUTC || fx.startDateTime) &&
+                      !isGameLive(fx.status);
                     return (
-                      <div key={fx.fixtureId}>
-                      <button
-                        type="button"
-                        className="game-card"
-                        style={{ background: 'var(--surface-elevated)' }}
-                        onClick={() => onSelectGame(fx.fixtureId!)}
-                      >
-                        <div className="game-card-top">
-                          <span>
-                            {label} · {date}
-                            {time ? ` · ${time}` : ''}
-                          </span>
-                          <span>{venueName}</span>
-                        </div>
-                        <div
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'space-between',
-                            gap: 8,
-                            fontSize: 13.5,
-                            fontWeight: 700,
-                          }}
+                      <div key={fx.fixtureId} className="team-fixture-card-wrap">
+                        <button
+                          type="button"
+                          className="game-card"
+                          style={{ background: 'var(--surface-elevated)' }}
+                          onClick={() => onSelectGame(fx.fixtureId!)}
                         >
-                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                            {h?.logo && (
-                              <img src={h.logo} alt="" style={{ width: 20, height: 20 }} />
-                            )}
-                            {h?.code || h?.name} {h?.score != null ? h.score : ''}
-                          </span>
-                          <span style={{ color: 'var(--text-secondary)', fontSize: 11.5 }}>
-                            vs
-                          </span>
-                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                            {a?.score != null ? a.score : ''} {a?.code || a?.name}
-                            {a?.logo && (
-                              <img src={a.logo} alt="" style={{ width: 20, height: 20 }} />
-                            )}
-                          </span>
-                        </div>
-                      </button>
+                          <div className="game-card-top">
+                            <span>
+                              {label} · {date}
+                              {time ? ` · ${time}` : ''}
+                            </span>
+                            <span>{venueName}</span>
+                          </div>
+                          <div
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              gap: 8,
+                              fontSize: 13.5,
+                              fontWeight: 700,
+                            }}
+                          >
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                              {h?.logo && (
+                                <img src={h.logo} alt="" style={{ width: 20, height: 20 }} />
+                              )}
+                              {h?.code || h?.name} {h?.score != null ? h.score : ''}
+                            </span>
+                            <span style={{ color: 'var(--text-secondary)', fontSize: 11.5 }}>
+                              vs
+                            </span>
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                              {a?.score != null ? a.score : ''} {a?.code || a?.name}
+                              {a?.logo && (
+                                <img src={a.logo} alt="" style={{ width: 20, height: 20 }} />
+                              )}
+                            </span>
+                          </div>
+                        </button>
+                        {canScout && onOpenMatchup && (
+                          <div className="team-fixture-scout-row">
+                            <button
+                              type="button"
+                              className={`team-fixture-scout-btn${isNext ? '' : ' subtle'}`}
+                              onClick={() => onOpenMatchup(fx.fixtureId!, entityId)}
+                            >
+                              <Flame size={11} aria-hidden="true" />
+                              {isNext ? 'Scout Matchup' : 'Pre-game scout'}
+                              <ArrowUpRight size={11} aria-hidden="true" />
+                            </button>
+                          </div>
+                        )}
                       </div>
                     );
                   })}
               </div>
             </div>
+          )}
+
+          {leagueAnalytics && leagueAnalytics.teams[entityId] && (
+            <TeamEfficiencyCard
+              analytics={leagueAnalytics}
+              entityId={entityId}
+              leagueShortName={leagueShortName}
+            />
           )}
 
           {summary.featuredStatLeaders?.card?.items?.length ? (
@@ -370,10 +440,11 @@ export function TeamDetailView({
                 }}
               >
                 <h3 className="card-title" style={{ margin: 0 }}>
-                  Team Leaders ·{' '}
+                  {msg('Team Leaders', 'Team-Leader')} ·{' '}
                   {summary.featuredStatLeaders.card.header?.code === 'Punkte pro Spiel'
-                    ? 'Scoring (PPG)'
-                    : summary.featuredStatLeaders.card.header?.code || 'Scoring'}
+                    ? msg('Scoring (PPG)', 'Punkte (PPG)')
+                    : summary.featuredStatLeaders.card.header?.code ||
+                      msg('Scoring', 'Punkte')}
                 </h3>
                 <button
                   type="button"
@@ -393,7 +464,7 @@ export function TeamDetailView({
                   }}
                 >
                   <Flame size={12} />
-                  <span>Shot Scouting</span>
+                  <span>{msg('Shot Scouting', 'Wurf-Scouting')}</span>
                 </button>
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -496,9 +567,17 @@ export function TeamDetailView({
             </div>
           ) : null}
 
+          {teamVideos.length > 0 && (
+            <HighlightsShelf
+              key={entityId}
+              title="Highlights & Clips"
+              videos={teamVideos}
+            />
+          )}
+
           {summary.teamPerformanceStats?.items?.length ? (
             <div className="card">
-              <h3 className="card-title">Season Averages</h3>
+              <h3 className="card-title">{msg('Season Averages', 'Saisonschnitt')}</h3>
               <div
                 style={{
                   display: 'grid',
@@ -532,7 +611,7 @@ export function TeamDetailView({
         <div className="section-stack">
           <div className="card" style={{ padding: '12px 10px' }}>
             <h3 className="card-title" style={{ paddingLeft: 4 }}>
-              Players ({roster.players?.rows?.length || 0})
+              {msg('Players', 'Spieler')} ({roster.players?.rows?.length || 0})
             </h3>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
               {(roster.players?.rows || [])
@@ -613,7 +692,7 @@ export function TeamDetailView({
 
           {roster.staff?.items?.length ? (
             <div className="card">
-              <h3 className="card-title">Coaching Staff</h3>
+              <h3 className="card-title">{msg('Coaching Staff', 'Trainerteam')}</h3>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 {roster.staff.items.map((st) => (
                   <div
@@ -641,7 +720,7 @@ export function TeamDetailView({
         <div className="section-stack">
           {fixtures.length === 0 ? (
             <div className="card" style={{ textAlign: 'center', color: 'var(--text-secondary)' }}>
-              No games found for this team.
+              {msg('No games found for this team.', 'Keine Spiele für dieses Team gefunden.')}
             </div>
           ) : (
             [...fixtures].reverse().map((g) => {
@@ -658,83 +737,109 @@ export function TeamDetailView({
               const oppScore = Number((isHomeTeam ? away?.score : home?.score) ?? 0);
               const won = finished && myScore > oppScore;
 
-              return (
-                <button
-                  key={g.fixtureId}
-                  type="button"
-                  className="game-card"
-                  onClick={() => onSelectGame(g.fixtureId)}
-                >
-                  <div className="game-card-top">
-                    <span style={live ? { color: '#ff4d42' } : undefined}>
-                      {live ? '● LIVE' : finished ? `Final · ${date}` : `${date} · ${time}`}
-                    </span>
-                    <span>{g.venue || ''}</span>
-                  </div>
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: 10,
-                    }}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                      <span
-                        style={{
-                          fontSize: 11,
-                          fontWeight: 700,
-                          color: 'var(--text-secondary)',
-                          width: 20,
-                        }}
-                      >
-                        {isHomeTeam ? 'vs' : '@'}
-                      </span>
-                      {opp?.logo && (
-                        <img
-                          src={opp.logo}
-                          alt=""
-                          style={{ width: 22, height: 22, objectFit: 'contain' }}
-                        />
-                      )}
-                      <span
-                        style={{
-                          fontWeight: 600,
-                          fontSize: 13.5,
-                          whiteSpace: 'nowrap',
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                        }}
-                      >
-                        {opp?.name}
-                      </span>
-                    </div>
+              const canScoutUpcoming =
+                Boolean(onOpenMatchup) &&
+                !finished &&
+                !live &&
+                !g.timesUnconfirmed &&
+                Boolean(g.startTimeUTC || g.startTimeLocal) &&
+                Boolean(home?.entityId && away?.entityId && home.entityId !== away.entityId);
 
-                    {(finished || live) && (
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexShrink: 0 }}>
-                        {finished && (
-                          <span
-                            style={{
-                              fontSize: 11,
-                              fontWeight: 800,
-                              padding: '2px 6px',
-                              borderRadius: 6,
-                              background: won
-                                ? 'rgba(34, 197, 94, 0.16)'
-                                : 'rgba(239, 68, 68, 0.16)',
-                              color: won ? '#4ade80' : '#f87171',
-                            }}
-                          >
-                            {won ? 'W' : 'L'}
-                          </span>
+              return (
+                <div key={g.fixtureId} className="team-fixture-card-wrap">
+                  <button
+                    type="button"
+                    className="game-card"
+                    onClick={() => onSelectGame(g.fixtureId)}
+                  >
+                    <div className="game-card-top">
+                      <span style={live ? { color: '#ff4d42' } : undefined}>
+                        {live
+                          ? '● LIVE'
+                          : finished
+                          ? `${msg('Final', 'Ende')} · ${date}`
+                          : `${date} · ${time}`}
+                      </span>
+                      <span>{g.venue || ''}</span>
+                    </div>
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 10,
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                        <span
+                          style={{
+                            fontSize: 11,
+                            fontWeight: 700,
+                            color: 'var(--text-secondary)',
+                            width: 20,
+                          }}
+                        >
+                          {isHomeTeam ? 'vs' : '@'}
+                        </span>
+                        {opp?.logo && (
+                          <img
+                            src={opp.logo}
+                            alt=""
+                            style={{ width: 22, height: 22, objectFit: 'contain' }}
+                          />
                         )}
-                        <span style={{ fontWeight: 800, fontVariantNumeric: 'tabular-nums' }}>
-                          {myScore}-{oppScore}
+                        <span
+                          style={{
+                            fontWeight: 600,
+                            fontSize: 13.5,
+                            whiteSpace: 'nowrap',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                          }}
+                        >
+                          {opp?.name}
                         </span>
                       </div>
-                    )}
-                  </div>
-                </button>
+
+                      {(finished || live) && (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexShrink: 0 }}>
+                          {finished && (
+                            <span
+                              style={{
+                                fontSize: 11,
+                                fontWeight: 800,
+                                padding: '2px 6px',
+                                borderRadius: 6,
+                                background: won
+                                  ? 'rgba(34, 197, 94, 0.16)'
+                                  : 'rgba(239, 68, 68, 0.16)',
+                                color: won ? '#4ade80' : '#f87171',
+                              }}
+                            >
+                              {won ? 'W' : 'L'}
+                            </span>
+                          )}
+                          <span style={{ fontWeight: 800, fontVariantNumeric: 'tabular-nums' }}>
+                            {myScore}-{oppScore}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  </button>
+                  {canScoutUpcoming && onOpenMatchup && (
+                    <div className="team-fixture-scout-row">
+                      <button
+                        type="button"
+                        className="team-fixture-scout-btn"
+                        onClick={() => onOpenMatchup(g.fixtureId, entityId)}
+                      >
+                        <Flame size={11} aria-hidden="true" />
+                        {msg('Scout Matchup', 'Matchup-Scouting')}
+                        <ArrowUpRight size={11} aria-hidden="true" />
+                      </button>
+                    </div>
+                  )}
+                </div>
               );
             })
           )}

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Check, Share2 } from 'lucide-react';
+import { useI18n } from '../i18n';
 import { shareOrCopyPage } from '../metadata';
 
 interface ShareButtonProps {
@@ -17,6 +18,7 @@ export function ShareButton({
   compactIconOnly = false,
 }: ShareButtonProps) {
   const [copied, setCopied] = useState(false);
+  const { msg } = useI18n();
 
   const handleClick = async () => {
     const res = await shareOrCopyPage({ shareTitle, shareText, url });
@@ -32,8 +34,14 @@ export function ShareButton({
         type="button"
         className="icon-pill-btn"
         onClick={handleClick}
-        aria-label={copied ? 'Link copied' : 'Share link'}
-        title={copied ? 'Copied!' : 'Share or copy link'}
+        aria-label={
+          copied ? msg('Link copied', 'Link kopiert') : msg('Share link', 'Link teilen')
+        }
+        title={
+          copied
+            ? msg('Copied!', 'Kopiert!')
+            : msg('Share or copy link', 'Link teilen oder kopieren')
+        }
       >
         {copied ? <Check size={15} color="#4ade80" /> : <Share2 size={15} />}
       </button>
@@ -44,7 +52,11 @@ export function ShareButton({
     <button
       type="button"
       onClick={handleClick}
-      aria-label={copied ? 'Link copied' : 'Share page link'}
+      aria-label={
+        copied
+          ? msg('Link copied', 'Link kopiert')
+          : msg('Share page link', 'Seitenlink teilen')
+      }
       style={{
         display: 'inline-flex',
         alignItems: 'center',
@@ -59,7 +71,7 @@ export function ShareButton({
       }}
     >
       {copied ? <Check size={12} /> : <Share2 size={12} />}
-      <span>{copied ? 'Copied' : 'Share'}</span>
+      <span>{copied ? msg('Copied', 'Kopiert') : msg('Share', 'Teilen')}</span>
     </button>
   );
 }

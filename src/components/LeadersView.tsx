@@ -8,6 +8,7 @@ import {
   formatTableStatValue,
   toSortableStatValue,
 } from '../api';
+import { useI18n } from '../i18n';
 import type { LeagueConfig } from '../leagues';
 import type { StatLeaderCategory, StatPersonsCategory } from '../types';
 
@@ -43,6 +44,7 @@ export function LeadersView({
   const [sortIdx, setSortIdx] = useState(0);
   const [sortDir, setSortDir] = useState<'desc' | 'asc'>('desc');
   const [query, setQuery] = useState('');
+  const { lang, msg } = useI18n();
 
   useEffect(() => {
     setLeaders([]);
@@ -50,7 +52,7 @@ export function LeadersView({
     setCatIdx(0);
     setSortIdx(0);
     setQuery('');
-  }, [league.key, seasonId]);
+  }, [league.key, seasonId, lang]);
 
   useEffect(() => {
     let active = true;
@@ -118,14 +120,14 @@ export function LeadersView({
           className={`pill-btn ${mode === 'leaders' ? 'active' : ''}`}
           onClick={() => setMode('leaders')}
         >
-          League Leaders
+          {msg('League Leaders', 'Liga-Leader')}
         </button>
         <button
           type="button"
           className={`pill-btn ${mode === 'all' ? 'active' : ''}`}
           onClick={() => setMode('all')}
         >
-          Full Leaderboard
+          {msg('Full Leaderboard', 'Alle Spieler')}
         </button>
       </div>
 
@@ -142,7 +144,10 @@ export function LeadersView({
         <div className="section-stack">
           {orderedLeaders.length === 0 ? (
             <div className="card" style={{ textAlign: 'center', color: 'var(--text-secondary)' }}>
-              No league leader stats available for {league.name}.
+              {msg(
+                `No league leader stats available for ${league.name}.`,
+                `Keine Bestenlisten-Daten für ${league.name} verfügbar.`
+              )}
             </div>
           ) : (
             orderedLeaders.map((cat) => (
@@ -272,7 +277,10 @@ export function LeadersView({
             <input
               type="text"
               className="url-input"
-              placeholder="Search player or team..."
+              placeholder={msg(
+                'Search player or team...',
+                'Spieler oder Team suchen…'
+              )}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
@@ -297,7 +305,7 @@ export function LeadersView({
             <table className="box-table">
               <thead>
                 <tr className="section-head">
-                  <th className="sticky-col">PLAYER</th>
+                  <th className="sticky-col">{msg('PLAYER', 'SPIELER')}</th>
                   {activeCat.headers.map((h, idx) => (
                     <th
                       key={h.key}

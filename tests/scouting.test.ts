@@ -2,19 +2,29 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { isGameFinished } from '../src/api.ts';
 import {
+  aggregateHexbins,
   aggregateZones,
   buildLeagueBaseline,
   buildLeagueBaselineFromSnapshot,
   classifyShotZone,
   computeShotEfficiencySummary,
   DEFAULT_LEAGUE_BASELINE,
+  divergingThermalRgb,
+  FIBA_ZONES,
   formatBaselineComparatorLabel,
   formatSignedPct,
+  getHexFillColor,
+  getZoneFillColor,
   type LeagueBaselineSnapshot,
   type NormalizedShot,
   type ZoneId,
 } from '../src/shotZones.ts';
 import {
+  generateEfficiencyContours,
+  pickSpatialCallouts,
+} from '../src/shotContours.ts';
+import {
+  generateCompactPlayerNote,
   generateShotInsights,
   generateTeamShotInsights,
 } from '../src/shotInsights.ts';
@@ -577,4 +587,318 @@ test('loadTeamSeasonShots skips stale leagueGames and mismatched snapshot for ar
     clearMemoryShotCachesForTest();
     globalThis.fetch = prevFetch;
   }
+});
+
+test('rim SVG arc is centered on the rim (75, 15.75) and spans labelY=24', () => {
+  const rim = FIBA_ZONES.find((z) => z.id === 'rim')!;
+  const m = rim.path.match(
+    /^M\s+([\d.]+)\s+([\d.]+)\s+L\s+([\d.]+)\s+([\d.]+)\s+A\s+([\d.]+)\s+([\d.]+)\s+0\s+1\s+1\s+([\d.]+)\s+([\d.]+)\s+Z$/
+  );
+  assert.ok(m, `unexpected rim path format: ${rim.path}`);
+  const x1 = Number(m[3]);
+  const y1 = Number(m[4]);
+  const r = Number(m[5]);
+  const x2 = Number(m[7]);
+  const y2 = Number(m[8]);
+  assert.equal(y1, 1);
+  assert.equal(y2, 1);
+  assert.equal(r, 16);
+  const cx = (x1 + x2) / 2;
+  const halfChord = Math.abs(x1 - x2) / 2;
+  const cy = y1 + Math.sqrt(r * r - halfChord * halfChord);
+  assert.ok(Math.abs(cx - 75) < 0.05, `expected cx≈75, got ${cx}`);
+  assert.ok(Math.abs(cy - 15.75) < 0.05, `expected cy≈15.75, got ${cy}`);
+  // labelY=24 must lie strictly inside the rim circle (y <= 31.75)
+  assert.ok(rim.labelY < cy + r - 4);
+});
+
+test('hex lattice centers on the rim and produces zero overlapping edge bins across all radii', () => {
+  const gridShots: NormalizedShot[] = [];
+  for (let x = 4; x <= 146; x += 2) {
+    for (let y = 4; y <= 136; y += 2) {
+      gridShots.push(makeShot({ svgX: x, svgY: y, made: (x + y) % 4 === 0 }));
+    }
+  }
+  const rimShot = makeShot({ svgX: 75, svgY: 15.75, made: true });
+  for (const radius of [4.4, 5.2, 9]) {
+    const rimBins = aggregateHexbins([rimShot], radius);
+    assert.equal(rimBins.length, 1);
+    assert.equal(rimBins[0].id, '0,0');
+    assert.ok(Math.abs(rimBins[0].cx - 75) < 1e-6);
+    assert.ok(Math.abs(rimBins[0].cy - 15.75) < 1e-6);
+
+    const bins = aggregateHexbins(gridShots, radius);
+    const minSpacing = radius * Math.sqrt(3) * 0.99;
+    for (let i = 0; i < bins.length; i++) {
+      assert.ok(bins[i].cx >= 2.2 && bins[i].cx <= 147.8);
+      assert.ok(bins[i].cy >= 2.2 && bins[i].cy <= 137.8);
+      for (let j = i + 1; j < bins.length; j++) {
+        const d = Math.hypot(bins[i].cx - bins[j].cx, bins[i].cy - bins[j].cy);
+        assert.ok(
+          d >= minSpacing,
+          `R=${radius} bins ${bins[i].id} and ${bins[j].id} overlap (d=${d.toFixed(2)} < ${minSpacing.toFixed(2)})`
+        );
+      }
+    }
+  }
+});
+
+test('extractNormalizedShots deduplicates eventIds, rejects NaN/out-of-bounds, and keeps center heaves out of corners', () => {
+  const detail: FixtureDetailData = {
+    fixture: { fixtureId: 'fx-clean', status: 'FINISHED', competitors: [] },
+    periodData: [
+      {
+        periodId: 1,
+        events: [
+          { eventId: 'dup-1', periodId: 1, entityId: 't1', personId: 'p1', eventType: '2pt', success: true, x: 8, y: 50 },
+          { eventId: 'dup-1', periodId: 1, entityId: 't1', personId: 'p1', eventType: '2pt', success: true, x: 8, y: 50 },
+          { eventId: 'nan-1', periodId: 1, entityId: 't1', personId: 'p1', eventType: '3pt', success: false, x: Number.NaN, y: 50 },
+          { eventId: 'oob-1', periodId: 1, entityId: 't1', personId: 'p1', eventType: '3pt', success: true, x: 120, y: 50 },
+          { eventId: 'oob-2', periodId: 1, entityId: 't1', personId: 'p1', eventType: '2pt', success: false, x: 10, y: -5 },
+          { eventId: 'heave-1', periodId: 1, entityId: 't1', personId: 'p1', eventType: '3pt', success: false, x: 6, y: 50 },
+          { eventId: 'corner-1', periodId: 1, entityId: 't1', personId: 'p1', eventType: '3pt', success: true, x: 6, y: 3 },
+        ],
+      },
+    ],
+  };
+
+  const shots = extractNormalizedShots(detail);
+  assert.deepEqual(
+    shots.map((s) => s.eventId),
+    ['dup-1', 'heave-1', 'corner-1']
+  );
+  assert.equal(classifyShotZone(shots[1]), 'three_top');
+  assert.equal(classifyShotZone(shots[2]), 'three_corner_l');
+});
+
+test('<120-shot baseline returns pure FIBA prior and hierarchical baseline calibrates lower-scoring leagues (BDSL)', () => {
+  // 100 hot rim shots (<120) must return pure DEFAULT_LEAGUE_BASELINE without blending
+  const hot100 = Array.from({ length: 100 }, (_, i) =>
+    makeShot({ eventId: `h-${i}`, entityId: 'team-a', made: i < 90, svgX: 75, svgY: 18 })
+  );
+  const underCutoff = buildLeagueBaseline(hot100, { excludeEntityId: 'team-a' });
+  assert.equal(underCutoff.source, 'prior');
+  assert.equal(underCutoff.isEmpirical, false);
+  assert.equal(underCutoff.zones.rim.fgPct, DEFAULT_LEAGUE_BASELINE.zones.rim.fgPct);
+
+  // BDSL-like 5,732-shot snapshot (~0.838 PPS) must calibrate league-wide expected points near actual
+  const bdslZones: Record<ZoneId, [number, number]> = {
+    paint: [1023, 321],
+    rim: [1856, 957],
+    mid_left: [248, 74],
+    mid_center: [178, 68],
+    mid_right: [254, 85],
+    three_corner_l: [142, 46],
+    three_corner_r: [206, 54],
+    three_wing_l: [711, 190],
+    three_top: [411, 105],
+    three_wing_r: [703, 202],
+  };
+  const snap = makeEmptySnapshot({
+    leagueKey: '261',
+    leagueSlug: 'bdsl',
+    websiteId: '261',
+    seasonId: 'bdsl-2026',
+    gamesCount: 44,
+    finishedGamesTotal: 44,
+    totalShots: 5732,
+    zones: bdslZones,
+    byTeam: { 'team-1': bdslZones },
+  });
+  const bdslBase = buildLeagueBaselineFromSnapshot(snap);
+  let actualPts = 0;
+  let expPts = 0;
+  for (const z of FIBA_ZONES) {
+    const [att, made] = bdslZones[z.id];
+    actualPts += made * (z.isThree ? 3 : 2);
+    expPts += att * bdslBase.zones[z.id].pps;
+  }
+  // Previously drifted by -109.6 pts; hierarchical prior keeps league residual within 15 pts (<0.3%)
+  assert.ok(
+    Math.abs(actualPts - expPts) < 15,
+    `expected BDSL league residual <15 pts, got ${(actualPts - expPts).toFixed(1)}`
+  );
+  assert.ok(Math.abs(bdslBase.overallPps - actualPts / 5732) < 0.005);
+});
+
+test('empty zones report 0 relative delta, divergingThermalRgb is continuous at 0, and PPS hex/zone fills align', () => {
+  const rim1of2 = [
+    makeShot({ made: true, svgX: 75, svgY: 18 }),
+    makeShot({ made: false, svgX: 75, svgY: 18 }),
+  ];
+  const zones = aggregateZones(rim1of2, DEFAULT_LEAGUE_BASELINE);
+  const emptyPaint = zones.find((z) => z.zone.id === 'paint')!;
+  assert.equal(emptyPaint.attempts, 0);
+  assert.equal(emptyPaint.relPct, 0);
+  assert.equal(emptyPaint.relPps, 0);
+
+  const left0 = divergingThermalRgb(-1e-6);
+  const at0 = divergingThermalRgb(0);
+  for (let i = 0; i < 3; i++) {
+    assert.ok(Math.abs(left0[i] - at0[i]) <= 1, `RGB seam at t=0: ${left0} vs ${at0}`);
+  }
+  assert.deepEqual(divergingThermalRgb(1), [239, 68, 68]);
+
+  // 1/2 at the rim (1.00 PPS) should render neutral gold in both Zones and Hex PPS modes
+  const rimZone = zones.find((z) => z.zone.id === 'rim')!;
+  const rimHex = aggregateHexbins(rim1of2, 4.4, DEFAULT_LEAGUE_BASELINE)[0];
+  assert.ok(Math.abs(rimHex.shrunkPps - 1.0) < 1e-6);
+  const zColor = getZoneFillColor(rimZone, 'pps', 2, 2, DEFAULT_LEAGUE_BASELINE);
+  const hColor = getHexFillColor(rimHex, 'pps', 2, DEFAULT_LEAGUE_BASELINE);
+  assert.ok(zColor.startsWith('rgba(234, 179, 8,'), `expected neutral gold zone fill, got ${zColor}`);
+  assert.ok(hColor.startsWith('rgba(234, 179, 8,'), `expected neutral gold hex fill, got ${hColor}`);
+});
+
+test('0-for-10 volume contours stay empty and PPS spatial callouts lead with PPS without negative % confusion', () => {
+  const zero10 = Array.from({ length: 10 }, (_, i) =>
+    makeShot({ eventId: `z-${i}`, made: false, svgX: 75, svgY: 45 })
+  );
+  const contours = generateEfficiencyContours(zero10, 'volume', DEFAULT_LEAGUE_BASELINE);
+  assert.equal(contours.bands.length, 0);
+  assert.equal(contours.glows.length, 0);
+
+  const bslLikeBase = {
+    ...DEFAULT_LEAGUE_BASELINE,
+    overallPps: 1.07,
+    isEmpirical: true,
+    source: 'league' as const,
+    zones: {
+      ...DEFAULT_LEAGUE_BASELINE.zones,
+      rim: { fgPct: 65.5, pps: 1.31, sampleAttempts: 3717 },
+    },
+  };
+  // 12-for-20 rim cluster = 60% = 1.20 PPS (hot in PPS vs 1.07, but -5.5% vs 65.5% rim avg)
+  const shots = [
+    ...Array.from({ length: 20 }, (_, i) =>
+      makeShot({
+        eventId: `rim-${i}`,
+        made: i < 12,
+        svgX: 75 + (i % 3) - 1,
+        svgY: 16 + Math.floor(i / 7),
+      })
+    ),
+    ...Array.from({ length: 6 }, (_, i) =>
+      makeShot({ eventId: `sp-${i}`, made: i < 2, isThree: true, svgX: 15 + i * 22, svgY: 100 })
+    ),
+  ];
+  const bins = aggregateHexbins(shots, 4.4, bslLikeBase);
+  const callouts = pickSpatialCallouts(bins, 'pps', bslLikeBase);
+  assert.ok(callouts.length >= 1);
+  assert.equal(callouts[0].kind, 'hot');
+  assert.match(callouts[0].text, /^\d+\.\d{2} PPS · \d+-\d+$/);
+  assert.doesNotMatch(callouts[0].text, /%/);
+});
+
+test('scouting insights never praise 0-for-30 teams, preserve team names, adapt hints to mode, and honor baseline names', () => {
+  const coords: Array<[number, number, boolean]> = [
+    [75, 20, false],
+    [75, 45, false],
+    [25, 45, false],
+    [125, 45, false],
+    [20, 95, true],
+    [130, 95, true],
+  ];
+  const zero30 = Array.from({ length: 30 }, (_, i) => {
+    const [svgX, svgY, isThree] = coords[i % coords.length];
+    return makeShot({ eventId: `z30-${i}`, made: false, isThree, svgX, svgY });
+  });
+  const zs = aggregateZones(zero30, DEFAULT_LEAGUE_BASELINE);
+  const sum = computeShotEfficiencySummary(zero30, DEFAULT_LEAGUE_BASELINE);
+
+  for (const metric of ['vsAvg', 'pps', 'volume'] as const) {
+    const rep = generateTeamShotInsights({
+      teamName: 'Zero Make FC',
+      teamShots: zero30,
+      zoneStats: zs,
+      summary: sum,
+      baseline: DEFAULT_LEAGUE_BASELINE,
+      metric,
+      mode: 'zones',
+      players: [],
+      extraRotationCount: 0,
+      minFgaThreshold: 20,
+      leagueLabel: 'BSL',
+    });
+    const combined = [rep.headline, ...rep.bullets.map((b) => `${b.label}: ${b.text}`)].join(' ');
+    assert.doesNotMatch(combined, /No Major Leaks|Strong Shot Value|Main scoring hub/i);
+    assert.doesNotMatch(rep.colorKeyHint, /Bigger hex/i);
+    assert.ok(rep.bullets.every((b) => b.kind !== 'strength'));
+  }
+
+  // Team filter in ShotChartView must preserve full team name and not chop to "Basketball"
+  const teamShots = zero30.map((s, i) => ({ ...s, made: i % 2 === 0 }));
+  const teamRep = generateShotInsights({
+    shots: teamShots,
+    zoneStats: aggregateZones(teamShots, DEFAULT_LEAGUE_BASELINE),
+    summary: computeShotEfficiencySummary(teamShots, DEFAULT_LEAGUE_BASELINE),
+    baseline: DEFAULT_LEAGUE_BASELINE,
+    metric: 'vsAvg',
+    mode: 'zones',
+    subjectName: 'SKN St. Pölten Basketball',
+    subjectKind: 'team',
+    leagueLabel: 'BSL',
+  });
+  assert.match(teamRep.headline, /^SKN St\. Pölten Basketball runs /);
+  assert.doesNotMatch(teamRep.colorKeyHint, /Bigger hex/i);
+
+  // Suffix-safe player formatting ("John Smith Jr." -> "Smith", not "Jr.")
+  const jrRep = generateShotInsights({
+    shots: teamShots,
+    zoneStats: aggregateZones(teamShots, DEFAULT_LEAGUE_BASELINE),
+    summary: computeShotEfficiencySummary(teamShots, DEFAULT_LEAGUE_BASELINE),
+    baseline: DEFAULT_LEAGUE_BASELINE,
+    metric: 'vsAvg',
+    mode: 'hex',
+    subjectName: 'John Smith Jr.',
+    subjectKind: 'player',
+    leagueLabel: 'BSL',
+  });
+  assert.match(jrRep.headline, /^Smith is /);
+
+  // Compact player note must name FIBA baseline (not hardcoded "league avg") when prior is active
+  const hotRimShots = Array.from({ length: 12 }, (_, i) =>
+    makeShot({ eventId: `hr-${i}`, made: i < 10, svgX: 75, svgY: 18 })
+  );
+  const note = generateCompactPlayerNote({
+    zoneStats: aggregateZones(hotRimShots, DEFAULT_LEAGUE_BASELINE),
+    summary: computeShotEfficiencySummary(hotRimShots, DEFAULT_LEAGUE_BASELINE),
+    baseline: DEFAULT_LEAGUE_BASELINE,
+    metric: 'vsAvg',
+    mode: 'hex',
+    leagueLabel: 'BSL',
+  });
+  assert.doesNotMatch(note.text, /league avg|league average/i);
+  assert.match(note.text, /FIBA baseline/i);
+
+  // League-relative PPS thresholds on a BDSL (~0.84 PPS) baseline must not flag 0.90 PPS as a low-value spot
+  const bdslBase = {
+    ...DEFAULT_LEAGUE_BASELINE,
+    overallPps: 0.84,
+    overallEfgPct: 42.0,
+    isEmpirical: true,
+    source: 'league' as const,
+  };
+  const bdslTeamShots = Array.from({ length: 30 }, (_, i) =>
+    makeShot({
+      eventId: `bdsl-${i}`,
+      made: i < 9, // 30% from 3PT = 0.90 PPS (> 0.84 BDSL avg)
+      isThree: true,
+      svgX: 20,
+      svgY: 95,
+    })
+  );
+  const bdslRep = generateTeamShotInsights({
+    teamName: 'BDSL Club',
+    teamShots: bdslTeamShots,
+    zoneStats: aggregateZones(bdslTeamShots, bdslBase),
+    summary: computeShotEfficiencySummary(bdslTeamShots, bdslBase),
+    baseline: bdslBase,
+    metric: 'pps',
+    mode: 'hex',
+    players: [],
+    extraRotationCount: 0,
+    minFgaThreshold: 20,
+    leagueLabel: 'BDSL',
+  });
+  assert.ok(bdslRep.bullets.every((b) => b.label !== 'Low-Value Spots'));
 });

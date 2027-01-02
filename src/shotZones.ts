@@ -9,6 +9,7 @@ export interface NormalizedShot {
   periodId: number;
   clock?: string | null;
   desc?: string | null;
+  subType?: string | null;
   scores?: Record<string, number>;
   svgX: number;
   svgY: number;
@@ -63,7 +64,36 @@ export interface LeagueBaseline {
   gamesCount?: number;
 }
 
-/** Compact server-aggregated league zone counts from /api/league-baseline */
+export interface TeamSeasonBoxTotals {
+  games: number;
+  minutes: number;
+  pts: number;
+  fg2m: number;
+  fg2a: number;
+  fg3m: number;
+  fg3a: number;
+  ftm: number;
+  fta: number;
+  orb: number;
+  drb: number;
+  ast: number;
+  stl: number;
+  blk: number;
+  tov: number;
+  pf: number;
+  oppPts: number;
+  oppFg2m: number;
+  oppFg2a: number;
+  oppFg3m: number;
+  oppFg3a: number;
+  oppFtm: number;
+  oppFta: number;
+  oppOrb: number;
+  oppDrb: number;
+  oppTov: number;
+}
+
+/** Compact server-aggregated league zone & team-box snapshot from /api/league-baseline */
 export interface LeagueBaselineSnapshot {
   version: 1;
   leagueKey: string;
@@ -81,6 +111,13 @@ export interface LeagueBaselineSnapshot {
   >;
   zones: Record<ZoneId, [number, number]>;
   byTeam: Record<string, Record<ZoneId, [number, number]>>;
+  teamBoxGamesCount?: number;
+  teamBoxProcessedIds?: string[];
+  teamBoxProvisionalFixtures?: Record<
+    string,
+    { checkedAt: string; checks: number }
+  >;
+  teamBox?: Record<string, TeamSeasonBoxTotals>;
 }
 
 export function formatBaselineComparatorLabel(
@@ -167,7 +204,7 @@ export const FIBA_ZONES: ZoneDef[] = [
     isThree: false,
     dietBucket: 'rim',
     baselinePct: 60,
-    path: 'M 59 1 L 91 1 A 16 16 0 1 1 59 1 Z',
+    path: 'M 68.8 1 L 81.2 1 A 16 16 0 1 1 68.8 1 Z',
     labelX: 75,
     labelY: 24,
   },
@@ -284,9 +321,10 @@ export function classifyShotZone(shot: NormalizedShot): ZoneId {
     return 'mid_center';
   }
 
-  if (shot.svgY <= 29.9) {
+  if (shot.svgY <= 29.9 && (shot.svgX <= 30 || shot.svgX >= 120)) {
     return shot.svgX < 75 ? 'three_corner_l' : 'three_corner_r';
   }
+  if (dy <= 0) return 'three_top';
   if (angle < -24) return 'three_wing_l';
   if (angle > 24) return 'three_wing_r';
   return 'three_top';
@@ -403,10 +441,26 @@ function buildBaselineFromZoneCounts(
   source: BaselineSource,
   gamesCount?: number
 ): LeagueBaseline {
-  if (n <= 0) return DEFAULT_LEAGUE_BASELINE;
+  // Never label a blended <120-shot sample as pure 'prior' ("vs FIBA Baseline")
+  if (n < 120) return DEFAULT_LEAGUE_BASELINE;
 
-  const ZONE_PRIOR_WEIGHT = 100;
+  // Empirical-Bayes hierarchical league scale: adapts the FIBA zone prior to the
+  // league's overall scoring environment (e.g. women's/youth leagues vs men's pro)
+  // so small zones don't drift upward toward men's FIBA priors.
+  let priorExpectedPtsOnLeague = 0;
+  for (const z of FIBA_ZONES) {
+    const att = zoneCounts.get(z.id)!.att;
+    priorExpectedPtsOnLeague += att * (z.baselinePct / 100) * (z.isThree ? 3 : 2);
+  }
+  const LEAGUE_SCALE_PRIOR_WEIGHT = 300;
+  const leagueScale =
+    (totalPts + LEAGUE_SCALE_PRIOR_WEIGHT * DEFAULT_LEAGUE_BASELINE.overallPps) /
+    (priorExpectedPtsOnLeague +
+      LEAGUE_SCALE_PRIOR_WEIGHT * DEFAULT_LEAGUE_BASELINE.overallPps);
+
+  const ZONE_PRIOR_WEIGHT = 60;
   const zones = {} as Record<ZoneId, ZoneBaseline>;
+  let weightedZoneExpPts = 0;
   for (const z of FIBA_ZONES) {
     const own = zoneCounts.get(z.id)!;
     const mirrorId = SYMMETRIC_ZONE_PAIR[z.id];
@@ -414,24 +468,31 @@ function buildBaselineFromZoneCounts(
     const pooledAtt = own.att + (mirror ? mirror.att : 0);
     const pooledMade = own.made + (mirror ? mirror.made : 0);
 
+    const adaptedPriorFrac = Math.max(
+      0.15,
+      Math.min(0.8, (z.baselinePct / 100) * leagueScale)
+    );
     const blendedFrac =
-      (pooledMade + ZONE_PRIOR_WEIGHT * (z.baselinePct / 100)) /
+      (pooledMade + ZONE_PRIOR_WEIGHT * adaptedPriorFrac) /
       (pooledAtt + ZONE_PRIOR_WEIGHT);
     const fgPct = blendedFrac * 100;
+    const pps = blendedFrac * (z.isThree ? 3 : 2);
     zones[z.id] = {
       fgPct,
-      pps: blendedFrac * (z.isThree ? 3 : 2),
+      pps,
       sampleAttempts: pooledAtt,
     };
+    weightedZoneExpPts += own.att * pps;
   }
 
-  const GLOBAL_PRIOR_WEIGHT = 180;
+  // Keep overallPps consistent with the empirical league & hierarchical zone baselines
+  const GLOBAL_PRIOR_WEIGHT = 60;
+  const priorGlobalPps = weightedZoneExpPts / n;
   const overallPps =
-    (totalPts + GLOBAL_PRIOR_WEIGHT * DEFAULT_LEAGUE_BASELINE.overallPps) /
-    (n + GLOBAL_PRIOR_WEIGHT);
+    (totalPts + GLOBAL_PRIOR_WEIGHT * priorGlobalPps) / (n + GLOBAL_PRIOR_WEIGHT);
   const overallEfgPct = overallPps * 50;
 
-  const DIET_PRIOR_WEIGHT = 180;
+  const DIET_PRIOR_WEIGHT = 120;
   const denom = n + DIET_PRIOR_WEIGHT;
   const rimPct =
     ((rimAtt + DIET_PRIOR_WEIGHT * (DEFAULT_LEAGUE_BASELINE.diet.rimPct / 100)) /
@@ -443,7 +504,6 @@ function buildBaselineFromZoneCounts(
     100;
   const threePct = Math.max(0, 100 - rimPct - midPct);
 
-  const isEmpirical = n >= 120;
   return {
     zones,
     overallEfgPct,
@@ -454,8 +514,8 @@ function buildBaselineFromZoneCounts(
       threePct,
     },
     sampleShots: n,
-    isEmpirical,
-    source: isEmpirical ? source : 'prior',
+    isEmpirical: true,
+    source,
     gamesCount,
   };
 }
@@ -650,15 +710,25 @@ export function aggregateZones(
       pps,
       baselinePct: zb.fgPct,
       baselinePps: zb.pps,
-      relPct: pct - zb.fgPct,
-      relPps: pps - zb.pps,
+      relPct: b.attempts > 0 ? pct - zb.fgPct : 0,
+      relPps: b.attempts > 0 ? pps - zb.pps : 0,
     };
   });
 }
 
+/** Shared visual scale constants across Zones, Hex, Heat, Contours, and legends. */
+export const PPS_COLOR_HALF_SPAN = 0.35;
+export const VS_AVG_COLOR_HALF_SPAN = 12;
+
+export function getPpsColorCenter(
+  baseline: LeagueBaseline = DEFAULT_LEAGUE_BASELINE
+): number {
+  return baseline.isEmpirical ? baseline.overallPps : 1.0;
+}
+
 /**
- * Smooth diverging thermal RGB for relative efficiency (cold blue -> slate/amber -> blazing red).
- * Input `t` in [-1, 1] where -1 = very cold (-12%+), 0 = league avg, +1 = blazing hot (+12%+).
+ * Smooth diverging thermal RGB for relative efficiency (cold blue -> gold -> blazing red).
+ * Input `t` in [-1, 1] where -1 = cold (#2563eb), 0 = neutral (#eab308), +1 = hot (#ef4444).
  */
 export function divergingThermalRgb(t: number): [number, number, number] {
   const c = Math.max(-1, Math.min(1, t));
@@ -672,12 +742,12 @@ export function divergingThermalRgb(t: number): [number, number, number] {
     ];
   }
   if (c < 0) {
-    // Cyan-blue (#38bdf8) -> Cool neutral amber/slate (#94a3b8 -> warm #eab308 blend)
+    // Cyan-blue (#38bdf8) -> Warm gold (#eab308)
     const k = (c + 0.45) / 0.45;
     return [
-      Math.round(56 + k * (217 - 56)),
-      Math.round(189 + k * (167 - 189)),
-      Math.round(248 + k * (68 - 248)),
+      Math.round(56 + k * (234 - 56)),
+      Math.round(189 + k * (179 - 189)),
+      Math.round(248 + k * (8 - 248)),
     ];
   }
   if (c < 0.48) {
@@ -686,15 +756,15 @@ export function divergingThermalRgb(t: number): [number, number, number] {
     return [
       Math.round(234 + k * (249 - 234)),
       Math.round(179 + k * (115 - 179)),
-      Math.round(24 + k * (22 - 24)),
+      Math.round(8 + k * (22 - 8)),
     ];
   }
   // Bright orange (#f97316) -> Blazing crimson (#ef4444)
   const k = (c - 0.48) / 0.52;
   return [
     Math.round(249 + k * (239 - 249)),
-    Math.round(115 + k * (52 - 115)),
-    Math.round(22 + k * (52 - 22)),
+    Math.round(115 + k * (68 - 115)),
+    Math.round(22 + k * (68 - 22)),
   ];
 }
 
@@ -704,7 +774,8 @@ export function getZoneFillColor(
   stat: ZoneStats,
   metric: ShotMetric,
   maxPoints: number,
-  maxAttempts = 1
+  maxAttempts = 1,
+  baseline: LeagueBaseline = DEFAULT_LEAGUE_BASELINE
 ): string {
   if (stat.attempts === 0) return 'rgba(255, 255, 255, 0.025)';
 
@@ -723,10 +794,11 @@ export function getZoneFillColor(
 
   // Shrink small-sample zones slightly toward neutral so 1/1 doesn't overwhelm color scale
   const shrink = stat.attempts / (stat.attempts + 2.5);
+  const ppsCenter = getPpsColorCenter(baseline);
   const norm =
     metric === 'pps'
-      ? ((stat.pps - 1.0) / 0.36) * shrink
-      : (stat.relPct / 12) * shrink;
+      ? ((stat.pps - ppsCenter) / PPS_COLOR_HALF_SPAN) * shrink
+      : (stat.relPct / VS_AVG_COLOR_HALF_SPAN) * shrink;
 
   const [r, g, b] = divergingThermalRgb(norm);
   return `rgba(${r}, ${g}, ${b}, ${alpha.toFixed(2)})`;
@@ -768,12 +840,80 @@ function axialRound(qf: number, rf: number): [number, number] {
   return [q, r];
 }
 
+const HEX_ORIGIN_X = 75;
+const HEX_ORIGIN_Y = 15.75;
+const HEX_MIN_CX = 2.2;
+const HEX_MAX_CX = 147.8;
+const HEX_MIN_CY = 2.2;
+const HEX_MAX_CY = 137.8;
+const SQRT3 = Math.sqrt(3);
+
+function hexCenterFromAxial(q: number, r: number, hexRadius: number): [number, number] {
+  return [
+    HEX_ORIGIN_X + hexRadius * SQRT3 * (q + r / 2),
+    HEX_ORIGIN_Y + hexRadius * 1.5 * r,
+  ];
+}
+
+function isHexCenterInBounds(cx: number, cy: number): boolean {
+  return (
+    cx >= HEX_MIN_CX &&
+    cx <= HEX_MAX_CX &&
+    cy >= HEX_MIN_CY &&
+    cy <= HEX_MAX_CY
+  );
+}
+
+/**
+ * Maps a shot to a regular rim-centered axial hex cell. If the nearest lattice cell's
+ * center lies outside the court perimeter, snaps to the nearest in-bounds lattice neighbor
+ * so hexes never overlap or get clipped off-screen.
+ */
+function shotHexCoordinates(
+  shot: Pick<NormalizedShot, 'svgX' | 'svgY'>,
+  hexRadius: number
+): [number, number] {
+  const lx = shot.svgX - HEX_ORIGIN_X;
+  const ly = shot.svgY - HEX_ORIGIN_Y;
+  const qf = ((SQRT3 / 3) * lx - (1 / 3) * ly) / hexRadius;
+  const rf = ((2 / 3) * ly) / hexRadius;
+  const [q, r] = axialRound(qf, rf);
+  const [cx, cy] = hexCenterFromAxial(q, r, hexRadius);
+  if (isHexCenterInBounds(cx, cy)) return [q, r];
+
+  let best: [number, number] = [q, r];
+  let bestDist = Infinity;
+  let bestCenterX = cx;
+  for (let dr = -2; dr <= 2; dr++) {
+    for (let dq = -2; dq <= 2; dq++) {
+      const nq = q + dq;
+      const nr = r + dr;
+      const [ncx, ncy] = hexCenterFromAxial(nq, nr, hexRadius);
+      if (!isHexCenterInBounds(ncx, ncy)) continue;
+      const d = Math.hypot(ncx - shot.svgX, ncy - shot.svgY);
+      if (
+        d < bestDist - 1e-9 ||
+        (Math.abs(d - bestDist) <= 1e-9 &&
+          Math.abs(ncx - HEX_ORIGIN_X) < Math.abs(bestCenterX - HEX_ORIGIN_X))
+      ) {
+        bestDist = d;
+        best = [nq, nr];
+        bestCenterX = ncx;
+      }
+    }
+  }
+  return best;
+}
+
+export function shotHexId(shot: Pick<NormalizedShot, 'svgX' | 'svgY'>, hexRadius: number): string {
+  return shotHexCoordinates(shot, hexRadius).join(',');
+}
+
 export function aggregateHexbins(
   shots: NormalizedShot[],
   hexRadius = 4.4,
   baseline: LeagueBaseline = DEFAULT_LEAGUE_BASELINE
 ): HexBin[] {
-  const sqrt3 = Math.sqrt(3);
   const map = new Map<
     string,
     {
@@ -790,17 +930,14 @@ export function aggregateHexbins(
   >();
 
   for (const s of shots) {
-    const qf = ((sqrt3 / 3) * s.svgX - (1 / 3) * s.svgY) / hexRadius;
-    const rf = ((2 / 3) * s.svgY) / hexRadius;
-    const [q, r] = axialRound(qf, rf);
+    const [q, r] = shotHexCoordinates(s, hexRadius);
     const key = `${q},${r}`;
     let bin = map.get(key);
     if (!bin) {
-      const cx = hexRadius * sqrt3 * (q + r / 2);
-      const cy = hexRadius * 1.5 * r;
+      const [cx, cy] = hexCenterFromAxial(q, r, hexRadius);
       bin = {
-        cx: Math.max(4, Math.min(146, cx)),
-        cy: Math.max(4, Math.min(136, cy)),
+        cx,
+        cy,
         attempts: 0,
         made: 0,
         points: 0,
@@ -824,19 +961,22 @@ export function aggregateHexbins(
     }
   }
 
-  const HEX_SHRINK_K = 2.0;
+  const HEX_SHRINK_K = 2.5;
+  const ppsCenter = getPpsColorCenter(baseline);
 
   return Array.from(map.entries()).map(([id, b]) => {
     const pct = b.attempts > 0 ? (b.made / b.attempts) * 100 : 0;
     const pps = b.attempts > 0 ? b.points / b.attempts : 0;
     const baselinePct = b.attempts > 0 ? b.baselinePctSum / b.attempts : 45;
-    const baselinePps = b.attempts > 0 ? b.baselinePpsSum / b.attempts : 1.0;
+    const baselinePps = b.attempts > 0 ? b.baselinePpsSum / b.attempts : ppsCenter;
     const relPct = pct - baselinePct;
     const relPps = pps - baselinePps;
 
     const shrinkWeight = b.attempts / (b.attempts + HEX_SHRINK_K);
     const shrunkRelPct = relPct * shrinkWeight;
-    const shrunkPps = baselinePps + relPps * shrinkWeight;
+    // Shrink absolute PPS toward the league PPS center (matching Zones/Heat/Contours)
+    // so a 1/1 layup doesn't double-count the rim prior into max crimson.
+    const shrunkPps = ppsCenter + (pps - ppsCenter) * shrinkWeight;
 
     let dominantZone: ZoneId = 'paint';
     let bestCount = -1;
@@ -881,7 +1021,8 @@ export function hexPolygonPoints(cx: number, cy: number, r: number): string {
 export function getHexFillColor(
   bin: HexBin,
   metric: ShotMetric,
-  maxPoints: number
+  maxPoints: number,
+  baseline: LeagueBaseline = DEFAULT_LEAGUE_BASELINE
 ): string {
   if (metric === 'volume') {
     if (bin.points === 0) return 'rgba(100, 116, 139, 0.40)';
@@ -892,10 +1033,11 @@ export function getHexFillColor(
     return `rgba(${r}, ${g}, ${b}, 0.90)`;
   }
 
+  const ppsCenter = getPpsColorCenter(baseline);
   const norm =
     metric === 'pps'
-      ? (bin.shrunkPps - 1.0) / 0.34
-      : bin.shrunkRelPct / 11.5;
+      ? (bin.shrunkPps - ppsCenter) / PPS_COLOR_HALF_SPAN
+      : bin.shrunkRelPct / VS_AVG_COLOR_HALF_SPAN;
 
   const [r, g, b] = divergingThermalRgb(norm);
   return `rgba(${r}, ${g}, ${b}, 0.90)`;

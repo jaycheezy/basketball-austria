@@ -58,6 +58,22 @@ export default async (req: Request, context: Context): Promise<Response> => {
   const websiteId = widParam || league.websiteId;
   const seasonId = seasonParam || league.seasonId;
   const blobKey = buildBaselineBlobKey(websiteId, seasonId);
+  const currentKey = buildBaselineBlobKey(websiteId, undefined);
+
+  const isValidSnap = (
+    raw: LeagueBaselineSnapshot | null,
+    expectedSeason?: string
+  ): raw is LeagueBaselineSnapshot => {
+    if (!raw || raw.version !== 1 || !raw.zones) return false;
+    if (raw.websiteId !== websiteId) return false;
+    if (expectedSeason && raw.seasonId && raw.seasonId !== expectedSeason) {
+      return false;
+    }
+    return true;
+  };
+
+  const snapProgress = (snap: LeagueBaselineSnapshot) =>
+    (snap.processedFixtureIds?.length ?? 0) + (snap.teamBoxProcessedIds?.length ?? 0);
 
   let store: ReturnType<typeof getStore> | null = null;
   let existing: LeagueBaselineSnapshot | null = null;
@@ -67,24 +83,79 @@ export default async (req: Request, context: Context): Promise<Response> => {
     const raw = (await store.get(blobKey, {
       type: 'json',
     })) as LeagueBaselineSnapshot | null;
-    if (raw && raw.version === 1 && raw.zones) {
+    if (isValidSnap(raw, seasonId)) {
       existing = raw;
+    }
+    // Also check v1/<wid>/current.json (populated by nightly cron) when a seasonId was requested
+    if (seasonId && blobKey !== currentKey) {
+      const currentRaw = (await store.get(currentKey, {
+        type: 'json',
+      })) as LeagueBaselineSnapshot | null;
+      if (
+        isValidSnap(currentRaw, seasonId) &&
+        (!existing ||
+          snapProgress(currentRaw) > snapProgress(existing) ||
+          (snapProgress(currentRaw) === snapProgress(existing) &&
+            Date.parse(currentRaw.updatedAt || '') >
+              Date.parse(existing.updatedAt || '')))
+      ) {
+        existing = currentRaw;
+      }
     }
   } catch (err) {
     console.warn('[league-baseline] Blobs unavailable, computing live:', err);
   }
 
+  const persistSnapshot = async (
+    targetStore: ReturnType<typeof getStore>,
+    snap: LeagueBaselineSnapshot
+  ) => {
+    const keys = new Set<string>([blobKey]);
+    if (snap.seasonId) {
+      keys.add(buildBaselineBlobKey(websiteId, snap.seasonId));
+    }
+    // Keep current.json in sync when querying without an explicit season, or if it already tracks this season
+    if (!seasonParam && !league.seasonId) {
+      keys.add(currentKey);
+    } else if (blobKey !== currentKey && !league.seasonId) {
+      try {
+        const cur = (await targetStore.get(currentKey, {
+          type: 'json',
+        })) as LeagueBaselineSnapshot | null;
+        if (!cur || !cur.seasonId || cur.seasonId === snap.seasonId) {
+          keys.add(currentKey);
+        }
+      } catch {
+        // Ignore read error when checking current alias
+      }
+    }
+    await Promise.all(
+      Array.from(keys).map((k) => targetStore.setJSON(k, snap))
+    );
+  };
+
+  const hasSnapshotData = (snap: LeagueBaselineSnapshot | null): snap is LeagueBaselineSnapshot =>
+    snap != null && (snap.totalShots > 0 || (snap.teamBoxGamesCount ?? 0) > 0);
+
   // If we already have a stored snapshot, serve immediately and refresh in background if stale/incomplete
-  if (existing && existing.totalShots > 0) {
+  if (hasSnapshotData(existing)) {
     const ageMs = Date.now() - Date.parse(existing.updatedAt || '');
     const isStale = !Number.isFinite(ageMs) || ageMs >= STALE_AFTER_MS;
     const exhaustedProvisional = Object.values(
       existing.provisionalFixtures || {}
     ).filter((p) => p.checks >= 6).length;
-    const isIncomplete =
+    const exhaustedBoxProvisional = Object.values(
+      existing.teamBoxProvisionalFixtures || {}
+    ).filter((p) => p.checks >= 6).length;
+    const isShotsIncomplete =
       existing.finishedGamesTotal > 0 &&
       existing.processedFixtureIds.length + exhaustedProvisional <
         existing.finishedGamesTotal;
+    const isBoxIncomplete =
+      existing.finishedGamesTotal > 0 &&
+      (existing.teamBoxProcessedIds?.length ?? 0) + exhaustedBoxProvisional <
+        existing.finishedGamesTotal;
+    const isIncomplete = isShotsIncomplete || isBoxIncomplete;
 
     if ((isStale || isIncomplete) && store) {
       const targetStore = store;
@@ -101,7 +172,7 @@ export default async (req: Request, context: Context): Promise<Response> => {
               batchSize: 10,
             });
             if (refreshed && refreshed.changed) {
-              await targetStore.setJSON(blobKey, refreshed.snapshot);
+              await persistSnapshot(targetStore, refreshed.snapshot);
             }
           } catch (err) {
             console.error('[league-baseline] Background refresh failed:', err);
@@ -142,11 +213,15 @@ export default async (req: Request, context: Context): Promise<Response> => {
     );
   }
 
-  if (store && computed.snapshot.totalShots > 0) {
+  if (
+    store &&
+    (computed.snapshot.totalShots > 0 ||
+      (computed.snapshot.teamBoxGamesCount ?? 0) > 0)
+  ) {
     const targetStore = store;
     const snapToSave = computed.snapshot;
     context.waitUntil(
-      targetStore.setJSON(blobKey, snapToSave).catch((err) => {
+      persistSnapshot(targetStore, snapToSave).catch((err) => {
         console.error('[league-baseline] Failed to write blob:', err);
       })
     );
@@ -156,6 +231,6 @@ export default async (req: Request, context: Context): Promise<Response> => {
     computed.snapshot,
     league.slug,
     'computed',
-    computed.remainingGames === 0
+    computed.remainingGames === 0 && computed.remainingBoxGames === 0
   );
 };

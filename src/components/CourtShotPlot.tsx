@@ -17,8 +17,12 @@ import {
   formatSignedNumber,
   formatSignedPct,
   getHexFillColor,
+  getPpsColorCenter,
   getZoneFillColor,
   hexPolygonPoints,
+  PPS_COLOR_HALF_SPAN,
+  shotHexId,
+  VS_AVG_COLOR_HALF_SPAN,
   type LeagueBaseline,
   type NormalizedShot,
   type ShotMetric,
@@ -40,10 +44,12 @@ interface CourtShotPlotProps {
   compact?: boolean;
   defaultMode?: ShotPlotMode;
   defaultMetric?: ShotMetric;
+  onModeChange?: (mode: ShotPlotMode) => void;
   onMetricChange?: (metric: ShotMetric) => void;
   leagueBaseline?: LeagueBaseline;
   leagueLabel?: string;
   subjectName?: string;
+  subjectKind?: 'player' | 'team';
   showEfficiencyAnalytics?: boolean;
   showInsights?: boolean;
   hideControls?: boolean;
@@ -54,6 +60,7 @@ interface CourtShotPlotProps {
   madeOnlyMarkers?: boolean;
   splitDesktop?: boolean;
   rightFooter?: ReactNode;
+  minHexEfficiencyAttempts?: number;
 }
 
 function interpolateHeatColor(t: number): [number, number, number] {
@@ -96,10 +103,12 @@ export function CourtShotPlot({
   compact = false,
   defaultMode = 'dots',
   defaultMetric = 'vsAvg',
+  onModeChange,
   onMetricChange,
   leagueBaseline = DEFAULT_LEAGUE_BASELINE,
   leagueLabel,
   subjectName,
+  subjectKind = 'player',
   showEfficiencyAnalytics = false,
   showInsights = false,
   hideControls = false,
@@ -110,6 +119,7 @@ export function CourtShotPlot({
   madeOnlyMarkers = false,
   splitDesktop = false,
   rightFooter,
+  minHexEfficiencyAttempts = 0,
 }: CourtShotPlotProps) {
   const uid = useId().replace(/:/g, '');
   const [mode, setMode] = useState<ShotPlotMode>(defaultMode);
@@ -120,6 +130,12 @@ export function CourtShotPlot({
   const [activeMetricExplain, setActiveMetricExplain] =
     useState<MetricExplainKey | null>(null);
   const heatCanvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    setSelectedShotId(null);
+    setSelectedZoneId(null);
+    setSelectedHexId(null);
+  }, [shots]);
 
   const visibleDotShots = useMemo(
     () => (madeOnlyMarkers ? shots.filter((s) => s.made) : shots),
@@ -143,13 +159,19 @@ export function CourtShotPlot({
 
   const contours = useMemo(() => {
     if (mode !== 'hex') return { bands: [], glows: [] };
-    return generateEfficiencyContours(shots, metric, leagueBaseline);
-  }, [mode, shots, metric, leagueBaseline]);
+    if (!minHexEfficiencyAttempts || metric === 'volume') return generateEfficiencyContours(shots, metric, leagueBaseline);
+    const eligible = new Set(hexbins.filter(b => b.attempts >= minHexEfficiencyAttempts).map(b => b.id));
+    return generateEfficiencyContours(shots.filter(s => eligible.has(shotHexId(s, hexRadius))), metric, leagueBaseline);
+  }, [mode, shots, metric, leagueBaseline, minHexEfficiencyAttempts, hexbins, hexRadius]);
 
   const callouts = useMemo(() => {
     if (mode !== 'hex' || compact) return [];
-    return pickSpatialCallouts(hexbins, metric);
-  }, [mode, compact, hexbins, metric]);
+    return pickSpatialCallouts(
+      minHexEfficiencyAttempts ? hexbins.filter(b => b.attempts >= minHexEfficiencyAttempts) : hexbins,
+      metric,
+      leagueBaseline
+    );
+  }, [mode, compact, hexbins, metric, minHexEfficiencyAttempts, leagueBaseline]);
 
   const summary = useMemo(
     () => computeShotEfficiencySummary(shots, leagueBaseline),
@@ -167,6 +189,7 @@ export function CourtShotPlot({
       metric,
       mode,
       subjectName,
+      subjectKind,
       leagueLabel,
     });
   }, [
@@ -178,6 +201,7 @@ export function CourtShotPlot({
     metric,
     mode,
     subjectName,
+    subjectKind,
     leagueLabel,
   ]);
 
@@ -271,6 +295,7 @@ export function CourtShotPlot({
       const twoSigmaSq = 2 * sigma * sigma;
       const attGrid = new Float32Array(W * H);
       const valGrid = new Float32Array(W * H);
+      const ppsCenter = getPpsColorCenter(leagueBaseline);
 
       for (const s of shots) {
         const zid = classifyShotZone(s);
@@ -279,8 +304,8 @@ export function CourtShotPlot({
         const shotPct = s.made ? 100 : 0;
         const sampleNorm =
           metric === 'pps'
-            ? (shotPts - 1.0) / 0.42
-            : (shotPct - zb.fgPct) / 14;
+            ? (shotPts - ppsCenter) / PPS_COLOR_HALF_SPAN
+            : (shotPct - zb.fgPct) / VS_AVG_COLOR_HALF_SPAN;
 
         const minX = Math.max(0, Math.floor(s.svgX - sigma * 2.6));
         const maxX = Math.min(W - 1, Math.ceil(s.svgX + sigma * 2.6));
@@ -302,7 +327,7 @@ export function CourtShotPlot({
       for (let i = 0; i < W * H; i++) {
         const aw = attGrid[i];
         if (aw < 0.25) continue;
-        const shrunkNorm = valGrid[i] / (aw + 0.9);
+        const shrunkNorm = valGrid[i] / (aw + 2.2);
         const [r, g, b] = divergingThermalRgb(shrunkNorm);
         const alpha = Math.min(210, Math.round(Math.min(1, aw / 1.1) * 205));
         const p = i * 4;
@@ -631,6 +656,7 @@ export function CourtShotPlot({
                   type="button"
                   onClick={() => {
                     setMode(id);
+                    onModeChange?.(id);
                     setSelectedShotId(null);
                     setSelectedZoneId(null);
                     setSelectedHexId(null);
@@ -809,7 +835,8 @@ export function CourtShotPlot({
                   st,
                   metric,
                   maxZonePoints,
-                  maxZoneAttempts
+                  maxZoneAttempts,
+                  leagueBaseline
                 );
                 return (
                   <g key={st.zone.id}>
@@ -876,11 +903,16 @@ export function CourtShotPlot({
                   const volNorm = Math.pow(bin.attempts / maxHexAttempts, 0.52);
                   const maxR = hexRadius * 0.94;
                   const r = maxR * (0.38 + 0.62 * volNorm);
-                  const fill = getHexFillColor(bin, metric, maxHexPoints);
+                  const low = metric !== 'volume' && bin.attempts < minHexEfficiencyAttempts;
+                  const fill = low ? '#646c7b' : getHexFillColor(bin, metric, maxHexPoints, leagueBaseline);
                   return (
                     <g
                       key={bin.id}
                       style={{ cursor: 'pointer' }}
+                      role={minHexEfficiencyAttempts ? 'button' : undefined}
+                      tabIndex={minHexEfficiencyAttempts ? 0 : undefined}
+                      aria-label={minHexEfficiencyAttempts ? `${bin.dominantZoneLabel}, ${bin.made}/${bin.attempts} field goals${low ?', limited sample':''}` : undefined}
+                      onKeyDown={minHexEfficiencyAttempts ? e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();setSelectedHexId(prev=>prev===bin.id?null:bin.id);}} : undefined}
                       onClick={(e) => {
                         e.stopPropagation();
                         setSelectedHexId((prev) =>
@@ -918,7 +950,7 @@ export function CourtShotPlot({
               x="50.5"
               y="1"
               width="49"
-              height="58"
+              height="57"
               fill={mode === 'dots' ? 'rgba(255,255,255,0.03)' : 'none'}
               stroke="rgba(255,255,255,0.44)"
               strokeWidth="0.85"
@@ -936,14 +968,14 @@ export function CourtShotPlot({
               </g>
             ))}
             <path
-              d="M 57 59 A 18 18 0 0 0 93 59"
+              d="M 57 58 A 18 18 0 0 0 93 58"
               fill="none"
               stroke="rgba(255,255,255,0.4)"
               strokeWidth="0.8"
               pointerEvents="none"
             />
             <path
-              d="M 57 59 A 18 18 0 0 1 93 59"
+              d="M 57 58 A 18 18 0 0 1 93 58"
               fill="none"
               stroke="rgba(255,255,255,0.22)"
               strokeDasharray="2.5 2.5"
@@ -966,17 +998,17 @@ export function CourtShotPlot({
             />
             <line
               x1="66"
-              y1="11.5"
+              y1="12"
               x2="84"
-              y2="11.5"
+              y2="12"
               stroke="rgba(255,255,255,0.75)"
               strokeWidth="1.25"
               pointerEvents="none"
             />
             <circle
               cx="75"
-              cy="15.2"
-              r="2.4"
+              cy="15.75"
+              r="2.25"
               fill="none"
               stroke="#f59e0b"
               strokeWidth="1.15"
@@ -1271,23 +1303,27 @@ export function CourtShotPlot({
             }}
           >
             <span style={{ fontWeight: 700 }}>{selectedZone.zone.label}</span>
-            <span>
-              {selectedZone.made}-{selectedZone.attempts} (
-              {selectedZone.attempts ? selectedZone.pct.toFixed(1) : '0.0'}%) ·{' '}
-              <strong
-                style={{
-                  color:
-                    selectedZone.relPct >= 2
-                      ? '#4ade80'
-                      : selectedZone.relPct <= -2
-                      ? '#f87171'
-                      : 'var(--text)',
-                }}
-              >
-                {formatSignedPct(selectedZone.relPct, 1)}
-              </strong>{' '}
-              · {selectedZone.pps.toFixed(2)} PPS
-            </span>
+            {selectedZone.attempts === 0 ? (
+              <span style={{ color: 'var(--text-secondary)' }}>No attempts</span>
+            ) : (
+              <span>
+                {selectedZone.made}-{selectedZone.attempts} (
+                {selectedZone.pct.toFixed(1)}%) ·{' '}
+                <strong
+                  style={{
+                    color:
+                      selectedZone.relPct >= 2
+                        ? '#4ade80'
+                        : selectedZone.relPct <= -2
+                        ? '#f87171'
+                        : 'var(--text)',
+                  }}
+                >
+                  {formatSignedPct(selectedZone.relPct, 1)}
+                </strong>{' '}
+                · {selectedZone.pps.toFixed(2)} PPS
+              </span>
+            )}
           </div>
         ) : mode === 'hex' && selectedHex ? (
           <div
@@ -1310,7 +1346,9 @@ export function CourtShotPlot({
               {selectedHex.dominantZoneLabel} · {selectedHex.made}-
               {selectedHex.attempts} ({selectedHex.pct.toFixed(1)}%)
             </span>
-            <span>
+            {minHexEfficiencyAttempts ? <span>
+              {selectedHex.attempts < minHexEfficiencyAttempts && 'Limited sample · '}{selectedHex.pps.toFixed(2)} FG pts/shot · {((selectedHex.attempts / Math.max(1, attCount)) * 100).toFixed(1)}% of attempts
+            </span> : <span>
               <strong
                 style={{
                   color:
@@ -1327,7 +1365,7 @@ export function CourtShotPlot({
               {attCount
                 ? `${((selectedHex.attempts / attCount) * 100).toFixed(1)}% vol`
                 : ''}
-            </span>
+            </span>}
           </div>
         ) : (
           <div
@@ -1408,10 +1446,10 @@ export function CourtShotPlot({
                     {metric === 'volume'
                       ? 'Low'
                       : metric === 'pps'
-                      ? '0.70'
+                      ? Math.max(0, getPpsColorCenter(leagueBaseline) - PPS_COLOR_HALF_SPAN).toFixed(2)
                       : compact
                       ? 'Cold'
-                      : 'Cold (-10%)'}
+                      : `Cold (-${VS_AVG_COLOR_HALF_SPAN}%)`}
                   </span>
                   <span
                     style={{
@@ -1428,10 +1466,10 @@ export function CourtShotPlot({
                     {metric === 'volume'
                       ? 'High'
                       : metric === 'pps'
-                      ? '1.40+'
+                      ? `${(getPpsColorCenter(leagueBaseline) + PPS_COLOR_HALF_SPAN).toFixed(2)}+`
                       : compact
                       ? 'Hot'
-                      : 'Hot (+10%)'}
+                      : `Hot (+${VS_AVG_COLOR_HALF_SPAN}%)`}
                   </span>
                 </span>
 
@@ -1667,8 +1705,7 @@ export function CourtShotPlot({
                       color: 'var(--text-muted)',
                     }}
                   >
-                    ({seg.delta >= 0 ? '+' : ''}
-                    {Math.round(seg.delta)})
+                    ({formatSignedNumber(seg.delta, 0)})
                   </span>
                 </div>
               ))}

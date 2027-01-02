@@ -1,0 +1,1078 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Matchup Scouting — three alternative shells</title>
+<style>
+  :root {
+    --bg: #060608;
+    --surface: #0f1014;
+    --surface-2: #15171d;
+    --surface-3: #1b1e26;
+    --border: rgba(255, 255, 255, 0.08);
+    --border-strong: rgba(255, 255, 255, 0.16);
+    --text: #f6f7f9;
+    --text-2: #9aa0ab;
+    --text-3: #676d79;
+    --orange: #fb923c;
+    --orange-2: #f97316;
+    --orange-soft: rgba(249, 115, 22, 0.13);
+    --orange-line: rgba(249, 115, 22, 0.38);
+    --blue: #60a5fa;
+    --blue-soft: rgba(96, 165, 250, 0.13);
+    --blue-line: rgba(59, 130, 246, 0.38);
+    --green: #4ade80;
+    --green-soft: rgba(34, 197, 94, 0.11);
+    --green-line: rgba(74, 222, 128, 0.28);
+    --red: #f87171;
+    --red-soft: rgba(248, 113, 113, 0.11);
+    --amber: #fbbf24;
+    --amber-soft: rgba(251, 191, 36, 0.1);
+    --amber-line: rgba(251, 191, 36, 0.28);
+    --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Segoe UI', Roboto, sans-serif;
+    --font-display: 'SF Pro Display', 'Barlow Condensed', 'Oswald', 'Roboto Condensed', -apple-system, sans-serif;
+    --serif: 'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, serif;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background:
+      radial-gradient(1000px 460px at 88% -140px, rgba(249, 115, 22, 0.09), transparent 60%),
+      radial-gradient(900px 460px at 0% 0%, rgba(59, 130, 246, 0.08), transparent 55%),
+      var(--bg);
+    color: var(--text);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 1.4;
+    -webkit-font-smoothing: antialiased;
+  }
+  button { font: inherit; color: inherit; cursor: pointer; border: none; background: none; padding: 0; }
+  a { color: inherit; }
+  .num { font-variant-numeric: tabular-nums; }
+  .wrap { max-width: 1320px; margin: 0 auto; padding: 0 24px; }
+
+  /* ============ Exploration page ============ */
+  .page { padding: 38px 0 100px; }
+  .page-head { padding-bottom: 22px; border-bottom: 1px solid var(--border); }
+  .kicker { font-size: 10.5px; font-weight: 800; letter-spacing: 0.14em; text-transform: uppercase; color: var(--orange); }
+  .page-head h1 { font-family: var(--font-display); font-size: clamp(30px, 4.4vw, 46px); line-height: 1.02; letter-spacing: -0.025em; margin: 9px 0 12px; }
+  .lede { color: var(--text-2); max-width: 820px; font-size: 14.5px; line-height: 1.55; }
+  .jump { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+  .jump a {
+    display: inline-flex; align-items: center; gap: 8px; text-decoration: none; color: var(--text-2);
+    background: var(--surface); border: 1px solid var(--border); border-radius: 999px; padding: 6px 13px 6px 7px; font-size: 12px; font-weight: 650;
+  }
+  .jump a:hover { color: var(--text); border-color: var(--border-strong); background: var(--surface-2); }
+  .jump a b { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 999px; background: var(--orange-soft); color: var(--orange); font-size: 10.5px; font-weight: 850; }
+  .intro-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 26px; margin-top: 24px; }
+  .intro-grid p { margin: 0; color: var(--text-2); font-size: 12.5px; line-height: 1.6; }
+  .intro-grid b { color: var(--text); font-weight: 700; }
+  .sample-note { display: inline-flex; align-items: center; gap: 7px; margin-top: 16px; font-size: 11px; color: var(--amber); background: var(--amber-soft); border: 1px solid var(--amber-line); border-radius: 8px; padding: 6px 10px; }
+
+  .alt-block { margin-top: 54px; scroll-margin-top: 16px; }
+  .alt-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px 20px; margin-bottom: 14px; }
+  .alt-id { display: flex; align-items: center; gap: 13px; min-width: 0; }
+  .alt-letter { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; background: var(--orange-soft); border: 1px solid var(--orange-line); color: var(--orange); font-family: var(--font-display); font-size: 20px; font-weight: 850; flex: none; }
+  .alt-id h2 { margin: 0; font-family: var(--font-display); font-size: clamp(22px, 2.8vw, 30px); letter-spacing: -0.015em; line-height: 1.05; }
+  .alt-id p { margin: 3px 0 0; color: var(--text-2); font-size: 12.5px; }
+  .alt-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+  .alt-tags span { font-size: 10.5px; font-weight: 700; color: var(--text-2); border: 1px solid var(--border); border-radius: 999px; padding: 4px 9px; background: var(--surface); white-space: nowrap; }
+
+  .frame { border: 1px solid var(--border-strong); border-radius: 18px; overflow: hidden; background: #090a0e; box-shadow: 0 30px 70px -40px rgba(0, 0, 0, 0.9); }
+  .alt-notes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 12px; }
+  .note-card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; }
+  .note-card h4 { margin: 0 0 5px; font-size: 10.5px; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-3); }
+  .note-card p { margin: 0; font-size: 12px; line-height: 1.55; color: var(--text-2); }
+  .note-card p b { color: var(--text); }
+  .note-card.good h4 { color: var(--green); }
+  .note-card.warn h4 { color: var(--amber); }
+  @media (max-width: 860px) {
+    .intro-grid, .alt-notes { grid-template-columns: 1fr; }
+  }
+
+  /* Shared atoms inside mocks */
+  .seg { display: inline-flex; background: #14161d; border: 1px solid var(--border-strong); border-radius: 10px; padding: 3px; gap: 3px; }
+  .seg button { border-radius: 7px; padding: 5px 10px; font-size: 11.5px; font-weight: 700; color: var(--text-2); white-space: nowrap; }
+  .seg button.on { color: #fff; background: rgba(249, 115, 22, 0.17); box-shadow: 0 0 0 1px rgba(164, 91, 40, 0.75) inset; }
+  .pill { display: inline-flex; align-items: center; gap: 5px; border-radius: 999px; padding: 4px 9px; font-size: 10.5px; font-weight: 700; white-space: nowrap; border: 1px solid var(--border); color: var(--text-2); }
+  .pill.good { color: #86efac; background: var(--green-soft); border-color: var(--green-line); }
+  .pill.warn { color: var(--amber); background: var(--amber-soft); border-color: var(--amber-line); }
+  .pill.def { color: var(--blue); background: var(--blue-soft); border-color: var(--blue-line); }
+  .pill.atk { color: var(--orange); background: var(--orange-soft); border-color: var(--orange-line); }
+  .crest { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 7px; border: 1px solid var(--border-strong); font-size: 9.5px; font-weight: 850; flex: none; }
+  .crest.orange { background: var(--orange-soft); color: var(--orange); }
+  .crest.blue { background: var(--blue-soft); color: var(--blue); }
+  .crest.lg { width: 40px; height: 40px; border-radius: 10px; font-size: 12px; }
+  .mini-court { display: block; width: 54px; height: 50px; flex: none; }
+
+  /* ============ A · MATCH BRIEF ============ */
+  .brief { --bk: #0b0c10; background: var(--bk); font-size: 13px; }
+  .brief-topbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 30px; border-bottom: 1px solid var(--border); font-size: 11.5px; color: var(--text-2); }
+  .brief-topbar .left { display: flex; align-items: center; gap: 14px; min-width: 0; }
+  .brief-back { display: inline-flex; align-items: center; gap: 5px; color: var(--text); font-weight: 650; }
+  .brief-crumb { color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .brief-topbar .right { display: flex; align-items: center; gap: 14px; flex: none; }
+  .brief-link { color: var(--text-2); font-size: 11.5px; font-weight: 650; }
+  .brief-link:hover { color: var(--text); }
+  .brief-masthead { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; padding: 30px 30px 22px; flex-wrap: wrap; }
+  .brief-masthead .kicker { color: #e8a06f; letter-spacing: 0.16em; font-size: 10px; }
+  .brief-fixture { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 14px; margin: 10px 0 8px; }
+  .brief-fixture h2 { margin: 0; font-family: var(--serif); font-weight: 500; font-size: clamp(27px, 3.6vw, 42px); letter-spacing: -0.02em; line-height: 1.02; }
+  .brief-fixture h2 em { font-style: italic; color: var(--text-3); font-size: 0.56em; padding: 0 4px; font-weight: 400; }
+  .brief-meta { color: var(--text-2); font-size: 12px; display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+  .brief-meta i { width: 3px; height: 3px; border-radius: 99px; background: var(--text-3); display: inline-block; }
+  .brief-persp { display: flex; flex-direction: column; gap: 6px; }
+  .brief-persp small { font-size: 9.5px; font-weight: 800; letter-spacing: 0.14em; color: var(--text-3); }
+  .brief-coverage { display: flex; align-items: center; justify-content: space-between; gap: 10px 18px; flex-wrap: wrap; padding: 10px 30px; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); font-size: 11.5px; color: var(--text-2); background: rgba(255, 255, 255, 0.015); }
+  .brief-coverage .facts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
+  .brief-coverage .dot { width: 6px; height: 6px; border-radius: 99px; background: var(--green); display: inline-block; margin-right: 6px; }
+  .brief-coverage b { color: var(--text); font-weight: 700; }
+  .brief-coverage .sep { width: 1px; height: 11px; background: var(--border-strong); }
+  .brief-coverage .how { color: var(--text-2); text-decoration: underline; text-decoration-color: var(--border-strong); text-underline-offset: 3px; }
+  .brief-body { display: grid; grid-template-columns: 188px minmax(0, 1fr); gap: 40px; padding: 26px 30px 38px; }
+  .brief-toc { display: flex; flex-direction: column; gap: 2px; align-self: start; position: sticky; top: 14px; }
+  .brief-toc small { font-size: 9.5px; font-weight: 800; letter-spacing: 0.14em; color: var(--text-3); margin-bottom: 8px; }
+  .brief-toc a { display: flex; gap: 9px; align-items: baseline; text-decoration: none; padding: 6px 0; font-size: 12.5px; color: var(--text-2); border-bottom: 1px solid transparent; }
+  .brief-toc a b { font-family: var(--serif); font-style: italic; font-weight: 400; font-size: 11px; color: var(--text-3); width: 16px; flex: none; }
+  .brief-toc a.on { color: var(--text); }
+  .brief-toc a.on b { color: var(--orange); }
+  .brief-toc .toc-tools { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border); display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+  .brief-toc .toc-tools button { font-size: 11.5px; font-weight: 650; color: var(--text-2); display: inline-flex; align-items: center; gap: 6px; }
+  .brief-toc .toc-tools button:hover { color: var(--text); }
+  .brief-toc .print-btn { border: 1px solid var(--border-strong); border-radius: 8px; padding: 6px 10px; color: var(--text) !important; background: rgba(255, 255, 255, 0.02); }
+  .brief-main { min-width: 0; max-width: 860px; }
+  .brief-sec { padding: 22px 0 26px; border-top: 1px solid var(--border); }
+  .brief-sec:first-child { border-top: none; padding-top: 0; }
+  .brief-sec .sec-kicker { display: flex; align-items: center; gap: 9px; font-size: 9.5px; font-weight: 800; letter-spacing: 0.14em; color: var(--text-3); text-transform: uppercase; }
+  .brief-sec .sec-kicker b { color: var(--orange); font-family: var(--serif); font-style: italic; font-weight: 500; letter-spacing: 0; font-size: 11px; }
+  .brief-sec h3 { margin: 6px 0 14px; font-family: var(--serif); font-weight: 500; font-size: 25px; letter-spacing: -0.01em; line-height: 1.15; }
+  .brief-keys { list-style: none; margin: 0; padding: 0; display: grid; gap: 0; }
+  .brief-keys li { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; gap: 12px; align-items: baseline; padding: 13px 0; border-top: 1px solid var(--border); }
+  .brief-keys li:first-child { border-top: none; padding-top: 2px; }
+  .brief-keys .kn { font-family: var(--serif); font-style: italic; font-size: 17px; color: #e8a06f; }
+  .brief-keys p { margin: 0; font-size: 13px; line-height: 1.55; color: #cfd3da; }
+  .brief-keys p strong { color: var(--text); font-weight: 700; }
+  .brief-keys p small { color: var(--text-2); font-size: 11px; display: inline-block; margin-left: 3px; }
+  .brief-player-grid { display: grid; gap: 0; }
+  .brief-player { display: grid; grid-template-columns: minmax(0, 1.2fr) 74px minmax(0, 1fr); gap: 14px; align-items: center; padding: 12px 0; border-top: 1px solid var(--border); }
+  .brief-player:first-child { border-top: none; }
+  .brief-player .pic { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .brief-player .jersey { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 7px; background: var(--surface-2); border: 1px solid var(--border); font-size: 10.5px; font-weight: 750; color: #d3d7df; flex: none; }
+  .brief-player .pname { min-width: 0; }
+  .brief-player .pname strong { display: block; font-size: 12.5px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .brief-player .pname small { display: block; font-size: 10.5px; color: var(--text-3); white-space: nowrap; }
+  .brief-player .pts { text-align: right; }
+  .brief-player .pts b { display: block; font-family: var(--serif); font-size: 22px; font-weight: 500; line-height: 1; }
+  .brief-player .pts small { font-size: 9.5px; letter-spacing: 0.07em; text-transform: uppercase; color: var(--text-3); }
+  .brief-player .pnote { font-size: 11.5px; color: var(--text-2); line-height: 1.45; min-width: 0; }
+  .brief-player .pnote b { color: #d6dae2; font-weight: 650; }
+  .brief-courts { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; }
+  .brief-side .side-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 9px; }
+  .brief-side h4 { margin: 0; font-family: var(--serif); font-size: 20px; font-weight: 500; line-height: 1.1; }
+  .brief-priority { padding: 12px 0 14px; border-bottom: 1px solid var(--border); }
+  .brief-priority .ptag { display: inline-flex; align-items: center; gap: 6px; font-size: 9.5px; font-weight: 800; letter-spacing: 0.11em; text-transform: uppercase; color: var(--text-3); margin-bottom: 5px; }
+  .brief-priority .ptag.def { color: var(--blue); }
+  .brief-priority .ptag.atk { color: var(--orange); }
+  .brief-priority p { margin: 0; font-size: 12px; line-height: 1.5; color: var(--text-2); }
+  .brief-priority p b { color: var(--text); }
+  .brief-zone-row { display: grid; grid-template-columns: 46px 1fr 1fr; gap: 10px; align-items: center; padding: 9px 0; border-bottom: 1px solid var(--border); font-size: 11.5px; }
+  .brief-zone-row:last-child { border-bottom: none; }
+  .brief-zone-row .zname { font-weight: 700; color: #d9dce3; }
+  .brief-zone-row .zv { display: flex; align-items: baseline; gap: 5px; }
+  .brief-zone-row .zv b { font-family: var(--serif); font-weight: 500; font-size: 16px; }
+  .brief-zone-row .zv.off b { color: var(--orange); }
+  .brief-zone-row .zv.alw b { color: var(--blue); }
+  .brief-zone-row .zv small { color: var(--text-3); font-size: 10px; }
+  .brief-zone-key { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 6px; font-size: 10px; color: var(--text-3); }
+  .brief-zone-key i { width: 6px; height: 6px; border-radius: 99px; display: inline-block; margin-right: 4px; }
+  .brief-evidence { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+  .brief-ev-team .et { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
+  .brief-ev-team .et strong { font-size: 12px; }
+  .brief-ev-team .et a { font-size: 10.5px; color: var(--text-2); text-decoration: none; border-bottom: 1px solid var(--border-strong); }
+  .brief-ev-team p { margin: 0; font-size: 11.5px; color: var(--text-2); }
+  .brief-ev-games { margin-top: 14px; border-top: 1px solid var(--border); padding-top: 10px; display: grid; gap: 0; }
+  .brief-ev-row { display: grid; grid-template-columns: 80px 1fr auto; gap: 10px; padding: 5px 0; font-size: 11px; color: var(--text-2); align-items: baseline; }
+  .brief-ev-row b { color: #d6dae2; font-weight: 650; }
+  .brief-ev-row .st { color: var(--green); font-weight: 650; }
+  .brief-ev-row .st.excl { color: var(--amber); }
+  .brief-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 30px; border-top: 1px solid var(--border); font-size: 11px; color: var(--text-3); }
+  .brief-foot button { color: var(--text-2); font-weight: 650; font-size: 11px; display: inline-flex; align-items: center; gap: 5px; }
+  @media (max-width: 900px) {
+    .brief-body { grid-template-columns: 1fr; gap: 20px; padding: 20px 18px 28px; }
+    .brief-toc { position: static; flex-direction: row; flex-wrap: wrap; gap: 4px 14px; align-items: center; }
+    .brief-toc small { width: 100%; margin-bottom: 2px; }
+    .brief-toc a { border-bottom: none; padding: 2px 0; }
+    .brief-toc .toc-tools { flex-direction: row; margin: 0 0 0 auto; padding: 0; border: none; }
+    .brief-topbar, .brief-masthead, .brief-coverage, .brief-foot { padding-left: 18px; padding-right: 18px; }
+  }
+  @media (max-width: 680px) {
+    .brief-courts, .brief-evidence { grid-template-columns: 1fr; }
+    .brief-player { grid-template-columns: minmax(0, 1fr) 60px; gap: 8px 12px; }
+    .brief-player .mini-court { display: none; }
+    .brief-player .pnote { grid-column: 1 / -1; padding-left: 0; }
+    .brief-crumb { display: none; }
+  }
+
+  /* ============ B · SPLIT BOARD ============ */
+  .split { background: #08090d; }
+  .split-top { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 10px 18px; border-bottom: 1px solid var(--border); background: #0d0f15; }
+  .split-back { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 650; color: var(--text-2); }
+  .split-back:hover { color: var(--text); }
+  .split-fixture-inline { display: flex; align-items: center; gap: 8px; font-size: 13.5px; font-weight: 750; min-width: 0; white-space: nowrap; }
+  .split-fixture-inline .vs { font-size: 9px; font-weight: 800; letter-spacing: 0.08em; color: var(--text-3); padding: 0 2px; }
+  .split-fixture-inline .tname { overflow: hidden; text-overflow: ellipsis; }
+  .split-top .when { font-size: 11.5px; color: var(--text-3); white-space: nowrap; }
+  .split-top .spacer { flex: 1; }
+  .split-persp { display: flex; align-items: center; gap: 8px; font-size: 9.5px; font-weight: 800; letter-spacing: 0.12em; color: var(--text-3); }
+  .split-sources-btn { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--border-strong); border-radius: 9px; padding: 6px 10px; font-size: 11.5px; font-weight: 700; color: #d4d8e1; background: rgba(255, 255, 255, 0.025); }
+  .split-sources-btn:hover { background: var(--surface-2); }
+  .split-context { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 8px 18px; border-bottom: 1px solid var(--border); font-size: 11px; color: var(--text-2); background: rgba(255, 255, 255, 0.012); }
+  .split-context b { color: var(--text); font-weight: 700; }
+  .split-context i { width: 1px; height: 10px; background: var(--border-strong); display: inline-block; }
+  .split-context .push { margin-left: auto; }
+  .split-context a { color: var(--text-2); text-decoration: underline; text-decoration-color: var(--border-strong); text-underline-offset: 3px; font-size: 10.5px; }
+  .split-board { display: grid; grid-template-columns: minmax(0, 1fr) 46px minmax(0, 1fr); }
+  .split-side { padding: 20px 22px 22px; min-width: 0; }
+  .split-side.defend { background: linear-gradient(180deg, rgba(59, 130, 246, 0.07), transparent 52%); }
+  .split-side.attack { background: linear-gradient(180deg, rgba(249, 115, 22, 0.07), transparent 52%); }
+  .side-kicker { display: flex; align-items: center; gap: 7px; font-size: 10px; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; }
+  .defend .side-kicker { color: var(--blue); }
+  .attack .side-kicker { color: var(--orange); }
+  .side-kicker .flow { color: var(--text-3); font-weight: 700; letter-spacing: 0.04em; text-transform: none; font-size: 11px; }
+  .split-side h3 { margin: 7px 0 12px; font-family: var(--font-display); font-size: clamp(19px, 2.2vw, 25px); line-height: 1.08; letter-spacing: -0.02em; }
+  .side-focus { border: 1px solid var(--border); border-radius: 12px; padding: 12px 13px; background: rgba(0, 0, 0, 0.24); display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 14px; align-items: center; }
+  .defend .side-focus { border-color: rgba(96, 165, 250, 0.28); background: linear-gradient(125deg, rgba(59, 130, 246, 0.11), rgba(59, 130, 246, 0.02)); }
+  .attack .side-focus { border-color: rgba(251, 146, 60, 0.28); background: linear-gradient(125deg, rgba(249, 115, 22, 0.11), rgba(249, 115, 22, 0.02)); }
+  .side-focus .flabel { grid-column: 1 / -1; font-size: 9px; font-weight: 800; letter-spacing: 0.11em; text-transform: uppercase; display: flex; align-items: center; gap: 6px; }
+  .defend .side-focus .flabel { color: var(--blue); }
+  .attack .side-focus .flabel { color: var(--orange); }
+  .side-focus .fname { font-family: var(--font-display); font-size: 21px; line-height: 1.05; letter-spacing: -0.02em; font-weight: 800; }
+  .side-focus .fname small { display: block; font-family: var(--font-sans); font-size: 10px; font-weight: 600; letter-spacing: 0; color: var(--text-2); margin-top: 3px; }
+  .side-focus .fmetrics { display: flex; gap: 14px; text-align: right; }
+  .side-focus .fmetrics span { display: flex; flex-direction: column; }
+  .side-focus .fmetrics strong { font-family: var(--font-display); font-size: 22px; line-height: 1; }
+  .side-focus .fmetrics small { font-size: 9px; color: var(--text-2); margin-top: 2px; white-space: nowrap; }
+  .side-focus p { grid-column: 1 / -1; margin: 2px 0 0; font-size: 11.5px; line-height: 1.45; color: #c7ccd5; }
+  .side-focus p b { color: #fff; }
+  .zone-axis { display: grid; grid-template-columns: 52px 1fr 1fr; gap: 10px; margin: 14px 0 4px; font-size: 9px; font-weight: 800; letter-spacing: 0.09em; text-transform: uppercase; color: var(--text-3); }
+  .zone-axis .def { color: #93c5fd; }
+  .zone-axis .atk { color: #fdba74; }
+  .szrow { display: grid; grid-template-columns: 52px 1fr 1fr; gap: 10px; align-items: center; padding: 8px 0; border-top: 1px solid var(--border); }
+  .szrow .zname { font-size: 12px; font-weight: 700; color: #d9dce3; }
+  .szstat { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+  .szstat .line { display: flex; align-items: baseline; gap: 5px; }
+  .szstat .line b { font-family: var(--font-display); font-size: 18px; line-height: 1; letter-spacing: -0.01em; }
+  .defend .szstat .line b { color: #93c5fd; }
+  .attack .szstat .line b { color: #fdba74; }
+  .szstat .line span { font-size: 10.5px; color: var(--text-2); }
+  .szstat .line small { font-size: 9.5px; color: var(--text-3); margin-left: auto; white-space: nowrap; }
+  .sbar { height: 4px; border-radius: 99px; background: rgba(255, 255, 255, 0.07); overflow: hidden; }
+  .sbar i { display: block; height: 100%; border-radius: 99px; }
+  .sbar.blue i { background: var(--blue); opacity: 0.85; }
+  .sbar.orange i { background: var(--orange); opacity: 0.85; }
+  .sbar.grey i { background: #8b93a1; opacity: 0.7; }
+  .side-foot { margin-top: 10px; font-size: 10.5px; color: var(--text-3); line-height: 1.45; }
+  .split-mid { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; border-left: 1px solid var(--border); border-right: 1px solid var(--border); background: #0a0b10; }
+  .split-mid .vline { position: absolute; top: 0; bottom: 0; left: 50%; width: 1px; background: linear-gradient(180deg, transparent, var(--border-strong) 12%, var(--border-strong) 88%, transparent); }
+  .split-mid .vsbadge { position: relative; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 99px; background: #10121a; border: 1px solid var(--border-strong); font-size: 8.5px; font-weight: 850; letter-spacing: 0.06em; color: var(--text-2); box-shadow: 0 0 0 5px #0a0b10; }
+  .split-mid .flip { position: relative; margin-top: 10px; writing-mode: vertical-rl; font-size: 8.5px; font-weight: 800; letter-spacing: 0.16em; text-transform: uppercase; color: var(--text-3); }
+  .split-people { border-top: 1px solid var(--border); padding: 16px 22px 18px; background: #0a0b10; }
+  .split-people-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 14px; margin-bottom: 11px; }
+  .split-people-head h4 { margin: 0; font-family: var(--font-display); font-size: 17px; letter-spacing: -0.01em; }
+  .split-people-head h4 small { font-family: var(--font-sans); font-size: 10px; font-weight: 800; letter-spacing: 0.11em; color: var(--orange); margin-right: 7px; }
+  .split-people-head span { font-size: 10.5px; color: var(--text-3); }
+  .split-person-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  .sp-card { display: grid; grid-template-columns: 30px 1fr auto; gap: 4px 9px; align-items: center; background: var(--surface); border: 1px solid var(--border); border-radius: 11px; padding: 10px 11px; min-width: 0; }
+  .sp-card .sj { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 7px; background: var(--surface-3); font-size: 10.5px; font-weight: 750; color: #cad0db; }
+  .sp-card .sname { min-width: 0; }
+  .sp-card .sname strong { display: block; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sp-card .sname small { display: block; font-size: 10px; color: var(--text-3); white-space: nowrap; }
+  .sp-card .spts { text-align: right; line-height: 1.05; }
+  .sp-card .spts b { display: block; font-family: var(--font-display); font-size: 19px; }
+  .sp-card .spts small { font-size: 8.5px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-3); }
+  .sp-card .scourt { grid-row: 2 / span 2; grid-column: 1; justify-self: center; }
+  .sp-card .sdiet { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 4px; }
+  .sp-card .sdiet span { font-size: 9.5px; color: var(--text-2); background: rgba(0, 0, 0, 0.28); border-radius: 5px; padding: 2px 5px; white-space: nowrap; }
+  .sp-card .snote { grid-column: 2 / -1; font-size: 10.5px; color: var(--text-2); line-height: 1.4; }
+  .sp-card .snote b { color: #dfe3ea; font-weight: 650; }
+  .split-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 10px 22px; border-top: 1px solid var(--border); font-size: 10.5px; color: var(--text-3); }
+  .split-foot .facts { display: flex; flex-wrap: wrap; gap: 5px 10px; align-items: center; }
+  .split-foot b { color: var(--text-2); }
+  .split-foot .warn { color: var(--amber); }
+  .split-foot .push { margin-left: auto; }
+  .split-foot button { font-size: 11px; font-weight: 700; color: #d4d8e1; border: 1px solid var(--border-strong); border-radius: 8px; padding: 5px 9px; display: inline-flex; align-items: center; gap: 5px; }
+  @media (max-width: 900px) {
+    .split-board { grid-template-columns: 1fr; }
+    .split-mid { flex-direction: row; gap: 10px; border-left: none; border-right: none; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); padding: 8px; }
+    .split-mid .vline, .split-mid .flip { display: none; }
+    .split-person-grid { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 600px) {
+    .split-context .push, .split-top .when { display: none; }
+    .split-fixture-inline .tname { max-width: 120px; }
+  }
+
+  /* ============ C · FILM ROOM ============ */
+  .fr { background: #07080b; }
+  .fr-top { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 12px 22px; }
+  .fr-back { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 650; color: var(--text-2); }
+  .fr-back:hover { color: var(--text); }
+  .fr-fixture { display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 750; white-space: nowrap; }
+  .fr-fixture .vs { font-size: 9px; font-weight: 800; color: var(--text-3); letter-spacing: 0.07em; padding: 0 1px; }
+  .fr-fixture .when { font-weight: 500; color: var(--text-3); font-size: 11.5px; margin-left: 3px; }
+  .fr-top .spacer { flex: 1; }
+  .fr-persp { display: flex; align-items: center; gap: 8px; font-size: 9.5px; font-weight: 800; letter-spacing: 0.12em; color: var(--text-3); }
+  .fr-tabs { display: flex; gap: 2px; padding: 0 22px; border-bottom: 1px solid var(--border); overflow-x: auto; scrollbar-width: none; }
+  .fr-tabs::-webkit-scrollbar { display: none; }
+  .fr-tabs button { padding: 10px 12px 9px; font-size: 12.5px; font-weight: 700; color: var(--text-2); border-bottom: 2px solid transparent; margin-bottom: -1px; white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; }
+  .fr-tabs button:hover { color: var(--text); }
+  .fr-tabs button.on { color: var(--text); border-bottom-color: var(--orange); }
+  .fr-tabs button .cnt { font-size: 9.5px; font-weight: 800; color: var(--text-3); background: rgba(255, 255, 255, 0.05); border-radius: 99px; padding: 1px 5px; }
+  .fr-tabs button.on .cnt { color: var(--orange); background: var(--orange-soft); }
+  .fr-body { padding: 26px 22px 34px; max-width: 980px; margin: 0 auto; }
+  .fr-pane { display: none; }
+  .fr-pane.on { display: block; }
+  .fr-hero .kicker { color: var(--orange); font-size: 10px; }
+  .fr-hero h3 { margin: 6px 0 8px; font-family: var(--font-display); font-size: clamp(24px, 3.4vw, 34px); letter-spacing: -0.025em; line-height: 1.05; }
+  .fr-hero p { margin: 0; font-size: 11.5px; color: var(--text-3); }
+  .fr-hero p b { color: var(--text-2); font-weight: 650; }
+  .fr-keys { display: grid; gap: 10px; margin-top: 20px; }
+  .fr-key { display: grid; grid-template-columns: 38px minmax(0, 1fr); gap: 14px; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 14px 16px 15px; align-items: start; }
+  .fr-key .idx { font-family: var(--font-display); font-size: 28px; font-weight: 800; line-height: 0.95; color: var(--text-3); padding-top: 2px; }
+  .fr-key.def { border-left: 2px solid rgba(96, 165, 250, 0.7); }
+  .fr-key.atk { border-left: 2px solid rgba(251, 146, 60, 0.75); }
+  .fr-key .top { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+  .fr-key h4 { margin: 7px 0 5px; font-family: var(--font-display); font-size: 17.5px; letter-spacing: -0.01em; line-height: 1.15; }
+  .fr-key p { margin: 0; font-size: 12px; line-height: 1.5; color: var(--text-2); }
+  .fr-key p b { color: #dfe3ea; font-weight: 700; }
+  .fr-key p small { font-size: 10.5px; color: var(--text-3); }
+  .fr-two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+  .fr-glance { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 14px 16px; min-width: 0; }
+  .fr-glance .gt { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 9px; }
+  .fr-glance h5 { margin: 0; font-size: 10px; font-weight: 800; letter-spacing: 0.11em; text-transform: uppercase; }
+  .fr-glance.def h5 { color: var(--blue); }
+  .fr-glance.atk h5 { color: var(--orange); }
+  .fr-glance .gt span { font-size: 10px; color: var(--text-3); }
+  .fr-glance .bigline { font-family: var(--font-display); font-size: 21px; line-height: 1.08; letter-spacing: -0.015em; margin-bottom: 9px; }
+  .fr-glance .bigline small { font-family: var(--font-sans); display: block; font-size: 11px; color: var(--text-2); font-weight: 500; letter-spacing: 0; margin-top: 3px; }
+  .fr-glance .zline { display: grid; grid-template-columns: 46px 1fr auto; gap: 8px; align-items: center; padding: 5px 0; border-top: 1px solid var(--border); font-size: 11.5px; }
+  .fr-glance .zline .zl { font-weight: 700; color: #d6dae2; }
+  .fr-glance .zline .zb { height: 4px; background: rgba(255, 255, 255, 0.07); border-radius: 99px; overflow: hidden; }
+  .fr-glance.def .zline .zb i { display: block; height: 100%; background: var(--blue); opacity: 0.85; border-radius: 99px; }
+  .fr-glance.atk .zline .zb i { display: block; height: 100%; background: var(--orange); opacity: 0.85; border-radius: 99px; }
+  .fr-glance .zline b { font-variant-numeric: tabular-nums; font-weight: 750; }
+  .fr-glance .more { margin-top: 10px; font-size: 11px; font-weight: 650; color: var(--text-2); display: inline-flex; align-items: center; gap: 5px; }
+  .fr-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 11px 22px; border-top: 1px solid var(--border); font-size: 10.5px; color: var(--text-3); }
+  .fr-footer b { color: var(--text-2); font-weight: 650; }
+  .fr-footer .push { margin-left: auto; }
+  .fr-footer button { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 700; color: #d4d8e1; border: 1px solid var(--border-strong); border-radius: 8px; padding: 5px 9px; }
+  .fr-sec-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 8px; margin-bottom: 14px; }
+  .fr-sec-head h3 { margin: 0; font-family: var(--font-display); font-size: clamp(21px, 2.8vw, 27px); letter-spacing: -0.02em; }
+  .fr-sec-head p { margin: 0; font-size: 11.5px; color: var(--text-3); }
+  .fr-players { display: grid; gap: 9px; }
+  .fr-player { display: grid; grid-template-columns: 30px 54px minmax(0, 1.15fr) auto minmax(0, 1.4fr); gap: 12px; align-items: center; background: var(--surface); border: 1px solid var(--border); border-radius: 13px; padding: 11px 13px; }
+  .fr-player .sj { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 7px; background: var(--surface-3); font-size: 10.5px; font-weight: 750; color: #cad0db; }
+  .fr-player .nm strong { display: block; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .fr-player .nm small { display: block; font-size: 10.5px; color: var(--text-3); margin-top: 2px; }
+  .fr-player .pts { text-align: right; line-height: 1.05; }
+  .fr-player .pts b { display: block; font-family: var(--font-display); font-size: 20px; }
+  .fr-player .pts small { font-size: 8.5px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-3); }
+  .fr-player .desc { font-size: 11.5px; color: var(--text-2); line-height: 1.45; }
+  .fr-player .desc b { color: #dfe3ea; font-weight: 650; }
+  .fr-focus { border: 1px solid var(--border); border-radius: 14px; padding: 14px 16px; background: var(--surface); display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 18px; align-items: center; margin-bottom: 12px; }
+  .fr-focus.def { border-color: rgba(96, 165, 250, 0.28); background: linear-gradient(125deg, rgba(59, 130, 246, 0.1), rgba(59, 130, 246, 0.02)); }
+  .fr-focus.atk { border-color: rgba(251, 146, 60, 0.28); background: linear-gradient(125deg, rgba(249, 115, 22, 0.1), rgba(249, 115, 22, 0.02)); }
+  .fr-focus .fl { grid-column: 1 / -1; font-size: 9px; font-weight: 800; letter-spacing: 0.11em; text-transform: uppercase; }
+  .fr-focus.def .fl { color: var(--blue); }
+  .fr-focus.atk .fl { color: var(--orange); }
+  .fr-focus h4 { margin: 0; font-family: var(--font-display); font-size: 21px; line-height: 1.08; }
+  .fr-focus p { grid-column: 1 / -1; margin: 0; font-size: 12px; color: var(--text-2); line-height: 1.5; }
+  .fr-focus p b { color: #dfe3ea; }
+  .fr-focus .fm { display: flex; gap: 16px; text-align: right; }
+  .fr-focus .fm span { display: flex; flex-direction: column; }
+  .fr-focus .fm strong { font-family: var(--font-display); font-size: 23px; line-height: 1; }
+  .fr-focus .fm small { font-size: 9px; color: var(--text-2); margin-top: 3px; white-space: nowrap; }
+  .fr-zones { border: 1px solid var(--border); border-radius: 14px; overflow: hidden; }
+  .fr-zrow { display: grid; grid-template-columns: 80px 1fr 1fr; gap: 12px; align-items: center; padding: 11px 14px; background: var(--surface); border-top: 1px solid var(--border); }
+  .fr-zrow:first-child { border-top: none; background: rgba(255, 255, 255, 0.025); font-size: 9.5px; font-weight: 800; letter-spacing: 0.09em; text-transform: uppercase; color: var(--text-3); padding: 8px 14px; }
+  .fr-zrow .zn { font-size: 12px; font-weight: 700; color: #d9dce3; }
+  .fr-zone-val { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .fr-zone-val .lv { display: flex; align-items: baseline; gap: 5px; }
+  .fr-zone-val .lv b { font-family: var(--font-display); font-size: 19px; line-height: 1; }
+  .fr-zone-val .lv span { font-size: 10.5px; color: var(--text-2); }
+  .fr-zone-val .lv small { margin-left: auto; font-size: 9.5px; color: var(--text-3); white-space: nowrap; }
+  .fr-zone-val .zb { height: 4px; border-radius: 99px; background: rgba(255, 255, 255, 0.07); overflow: hidden; }
+  .fr-zone-val .zb i { display: block; height: 100%; border-radius: 99px; }
+  .fr-zone-val.off .lv b { color: #fdba74; } .fr-zone-val.off .zb i { background: var(--orange); opacity: 0.85; }
+  .fr-zone-val.alw .lv b { color: #93c5fd; } .fr-zone-val.alw .zb i { background: var(--blue); opacity: 0.85; }
+  .fr-zone-note { margin: 10px 0 0; font-size: 10.5px; color: var(--text-3); line-height: 1.5; }
+  .fr-source-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .fr-source-team { background: var(--surface); border: 1px solid var(--border); border-radius: 13px; padding: 13px 14px; }
+  .fr-source-team .st { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+  .fr-source-team .st strong { display: flex; align-items: center; gap: 7px; font-size: 12.5px; }
+  .fr-source-team .st small { font-size: 10px; color: var(--text-2); }
+  .fr-src-line { display: flex; justify-content: space-between; gap: 10px; padding: 5px 0; border-top: 1px solid var(--border); font-size: 11.5px; color: var(--text-2); }
+  .fr-src-line b { color: #dfe3ea; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .fr-games { margin-top: 12px; border: 1px solid var(--border); border-radius: 13px; overflow: hidden; background: var(--surface); }
+  .fr-game { display: grid; grid-template-columns: 1fr auto auto; gap: 10px; align-items: baseline; padding: 9px 13px; border-top: 1px solid var(--border); font-size: 11.5px; color: var(--text-2); }
+  .fr-game:first-child { border-top: none; }
+  .fr-game b { color: #dfe3ea; font-weight: 650; }
+  .fr-game small { font-size: 10px; color: var(--text-3); }
+  .fr-game .ok { color: var(--green); font-weight: 650; }
+  .fr-game .ex { color: var(--amber); font-weight: 650; }
+  .fr-method { margin: 12px 0 0; font-size: 11px; color: var(--text-3); line-height: 1.55; }
+  @media (max-width: 760px) {
+    .fr-two, .fr-source-grid { grid-template-columns: 1fr; }
+    .fr-player { grid-template-columns: 30px 1fr auto; }
+    .fr-player .mini-court { display: none; }
+    .fr-player .desc { grid-column: 2 / -1; }
+    .fr-top, .fr-tabs, .fr-footer { padding-left: 16px; padding-right: 16px; }
+    .fr-body { padding: 20px 16px 26px; }
+    .fr-focus { grid-template-columns: 1fr; }
+    .fr-focus .fm { text-align: left; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap page">
+
+  <header class="page-head">
+    <div class="kicker">Matchup Scouting · Shell exploration</div>
+    <h1>Three alternative shells for Matchup Scouting</h1>
+    <p class="lede">The current shell opens with a large “Matchup Scouting” hero, then an evidence strip and three equally weighted cards (personnel, defend, attack) in one row. These are three different ways to frame the same pre-game report and the same evidence — each optimises for a different moment in a coach’s week.</p>
+    <div class="intro-grid">
+      <p><b>What stays constant.</b> Same skeleton rules: verified prior-games window, coverage and sample gates, descriptive language, fixed basket orientation, FG points kept separate from official PPG, evidence always one click away.</p>
+      <p><b>What changes.</b> Information architecture, hierarchy, density and reading flow. All three mocks use identical sample content so you can compare structure, not data.</p>
+    </div>
+    <div class="sample-note">Illustrative sample data · Klosterneuburg Dukes (home) vs Oberwart Gunners (away) · Superliga Round 12</div>
+    <nav class="jump" aria-label="Alternatives">
+      <a href="#altA"><b>A</b> Match Brief — editorial dossier</a>
+      <a href="#altB"><b>B</b> Split Board — mirrored game plan</a>
+      <a href="#altC"><b>C</b> Film Room — tabbed and calm</a>
+    </nav>
+  </header>
+
+  <!-- ================= A · MATCH BRIEF ================= -->
+  <section class="alt-block" id="altA">
+    <div class="alt-head">
+      <div class="alt-id">
+        <span class="alt-letter">A</span>
+        <div>
+          <h2>Match Brief</h2>
+          <p>An editorial, document-first report — reads like a printed scouting dossier, with a quiet table of contents.</p>
+        </div>
+      </div>
+      <div class="alt-tags"><span>Desktop reading</span><span>Print / PDF ready</span><span>Lowest visual noise</span></div>
+    </div>
+
+    <div class="frame brief">
+      <div class="brief-topbar">
+        <div class="left">
+          <span class="brief-back">← Gamecast</span>
+          <span class="brief-crumb">Superliga / Scouting / Round 12</span>
+        </div>
+        <div class="right">
+          <span class="brief-link">Recheck data</span>
+          <span class="brief-link" style="color:var(--text)">Print brief ↗</span>
+        </div>
+      </div>
+
+      <div class="brief-masthead">
+        <div>
+          <div class="kicker">Pre-game brief · Round 12</div>
+          <div class="brief-fixture">
+            <h2>Klosterneuburg Dukes <em>vs</em> Oberwart Gunners</h2>
+          </div>
+          <div class="brief-meta">
+            <span>Superliga</span><i></i><span>Fri 14 Nov · 19:00</span><i></i><span>Klosterneuburg Arena</span><i></i><span>Home 7–2 · Away 7–2</span>
+          </div>
+        </div>
+        <div class="brief-persp">
+          <small>PREPARING AS</small>
+          <div class="seg" role="group" aria-label="Perspective sample">
+            <button class="on" type="button">Klosterneuburg</button>
+            <button type="button">Oberwart</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="brief-coverage">
+        <div class="facts">
+          <span><i class="dot"></i><b>9 of 10</b> prior games usable</span>
+          <span><b>612</b> mapped FGA</span>
+          <span><b>66%</b> shot coverage</span>
+          <span class="sep"></span>
+          <span style="color:var(--amber)">1 partial game excluded</span>
+        </div>
+        <span class="how">How this is built →</span>
+      </div>
+
+      <div class="brief-body">
+        <aside class="brief-toc" aria-label="Report contents sample">
+          <small>CONTENTS</small>
+          <a class="on" href="#"><b>01</b> The short version</a>
+          <a href="#"><b>02</b> Who to prepare for</a>
+          <a href="#"><b>03</b> Defend</a>
+          <a href="#"><b>04</b> Attack</a>
+          <a href="#"><b>05</b> Evidence &amp; games</a>
+          <div class="toc-tools">
+            <button class="print-btn" type="button">▣ Print / PDF</button>
+            <button type="button">↻ Recheck data</button>
+          </div>
+        </aside>
+
+        <main class="brief-main">
+          <section class="brief-sec">
+            <div class="sec-kicker"><b>01</b> The short version</div>
+            <h3>What wins Friday’s game</h3>
+            <ol class="brief-keys">
+              <li>
+                <span class="kn">1</span>
+                <p><strong>Close out the left corner three.</strong> #7 has taken 14 left-corner threes at 50%, and the team shoots 44% there on 18 attempts while we allow 38%. <small>9 games · 612 mapped FGA</small></p>
+                <span class="pill def">DEFEND</span>
+              </li>
+              <li>
+                <span class="kn">2</span>
+                <p><strong>Make them play in the half-court.</strong> They score 11.4 fast-break points a game and play at 74.1 estimated possessions. Their first five minutes after half-time are −3.1. <small>9 games · analysis fields on 7</small></p>
+                <span class="pill def">DEFEND</span>
+              </li>
+              <li>
+                <span class="kn">3</span>
+                <p><strong>Attack the paint and make #23 defend.</strong> They allow 34.2 paint points and 21.6 free throws per game, and #23 commits 3.5 fouls a game in 22.9 minutes. <small>9 games · 7 box scores</small></p>
+                <span class="pill atk">ATTACK</span>
+              </li>
+            </ol>
+          </section>
+
+          <section class="brief-sec">
+            <div class="sec-kicker"><b>02</b> Who to prepare for</div>
+            <h3>Their scoring threats</h3>
+            <div class="brief-player-grid">
+              <div class="brief-player">
+                <div class="pic">
+                  <svg class="mini-court" viewBox="0 0 54 50" aria-hidden="true"><rect x="2" y="2" width="50" height="46" rx="2" fill="#0e1118" stroke="rgba(255,255,255,.16)"/><rect x="19" y="18" width="16" height="30" fill="rgba(255,255,255,.03)" stroke="rgba(255,255,255,.2)"/><circle cx="27" cy="41" r="3" fill="none" stroke="rgba(255,255,255,.3)"/><path d="M 4 18 A 25 25 0 0 1 50 18" fill="none" stroke="rgba(255,255,255,.22)"/><circle cx="8" cy="24" r="2.3" fill="#fb923c" opacity=".9"/><circle cx="10" cy="20" r="1.2" fill="#fb923c" opacity=".6"/><circle cx="46" cy="22" r="1.6" fill="#fb923c" opacity=".7"/><circle cx="27" cy="40" r="2" fill="#60a5fa" opacity=".7"/></svg>
+                  <span class="jersey">#7</span>
+                  <div class="pname"><strong>M. Hofbauer</strong><small>Guard · 9 games</small></div>
+                </div>
+                <div class="pts"><b>142</b><small>FG points</small></div>
+                <div class="pnote"><b>47% FG overall.</b> Most looks: left corner 3 (14 FGA, 50%) and right wing 3 (11, 45%). Left corner is the shot to remove first.</div>
+              </div>
+              <div class="brief-player">
+                <div class="pic">
+                  <svg class="mini-court" viewBox="0 0 54 50" aria-hidden="true"><rect x="2" y="2" width="50" height="46" rx="2" fill="#0e1118" stroke="rgba(255,255,255,.16)"/><rect x="19" y="18" width="16" height="30" fill="rgba(255,255,255,.03)" stroke="rgba(255,255,255,.2)"/><circle cx="27" cy="41" r="3" fill="none" stroke="rgba(255,255,255,.3)"/><path d="M 4 18 A 25 25 0 0 1 50 18" fill="none" stroke="rgba(255,255,255,.22)"/><circle cx="27" cy="40" r="2.2" fill="#fb923c" opacity=".9"/><circle cx="24" cy="38" r="1.5" fill="#fb923c" opacity=".7"/><circle cx="30" cy="39" r="1.5" fill="#fb923c" opacity=".7"/><circle cx="27" cy="31" r="1.6" fill="#fb923c" opacity=".6"/><circle cx="21" cy="35" r="1.2" fill="#60a5fa" opacity=".6"/></svg>
+                  <span class="jersey">#12</span>
+                  <div class="pname"><strong>L. Pinter</strong><small>Forward · 9 games</small></div>
+                </div>
+                <div class="pts"><b>118</b><small>FG points</small></div>
+                <div class="pnote"><b>61% at the rim on 22 FGA.</b> Crashes the glass (3.4 OREB) and draws contact (0.61 FTA/FGA) but shoots 58% from the line — wall up, don’t bail him out.</div>
+              </div>
+              <div class="brief-player">
+                <div class="pic">
+                  <svg class="mini-court" viewBox="0 0 54 50" aria-hidden="true"><rect x="2" y="2" width="50" height="46" rx="2" fill="#0e1118" stroke="rgba(255,255,255,.16)"/><rect x="19" y="18" width="16" height="30" fill="rgba(255,255,255,.03)" stroke="rgba(255,255,255,.2)"/><circle cx="27" cy="41" r="3" fill="none" stroke="rgba(255,255,255,.3)"/><path d="M 4 18 A 25 25 0 0 1 50 18" fill="none" stroke="rgba(255,255,255,.22)"/><circle cx="27" cy="30" r="2.1" fill="#fb923c" opacity=".85"/><circle cx="25" cy="27" r="1.4" fill="#fb923c" opacity=".65"/><circle cx="30" cy="32" r="1.4" fill="#fb923c" opacity=".65"/><circle cx="46" cy="30" r="1.4" fill="#60a5fa" opacity=".6"/></svg>
+                  <span class="jersey">#4</span>
+                  <div class="pname"><strong>D. Steiner</strong><small>Guard · 9 games</small></div>
+                </div>
+                <div class="pts"><b>86</b><small>FG points</small></div>
+                <div class="pnote"><b>42% on non-rim paint shots (12 FGA).</b> Give him the floater; he also leads the team with 2.1 steals — deny the entry pass.</div>
+              </div>
+            </div>
+          </section>
+
+          <section class="brief-sec">
+            <div class="brief-courts">
+              <div class="brief-side">
+                <div class="sec-kicker"><b>03</b> Defend</div>
+                <h4 style="margin:6px 0 12px">Their offence vs what we give up</h4>
+                <div class="brief-priority">
+                  <div class="ptag def">◈ Film review priority</div>
+                  <p>Gunners take <b>38% of shots from three</b> and score <b>1.08 FG pts/shot</b> there; we allow 1.02. The leak is the left corner: <b>44% on 18 FGA</b>.</p>
+                </div>
+                <div class="brief-zone-row"><span class="zname">3PT</span><span class="zv off"><b>1.08</b><small>43% FG · 38%</small></span><span class="zv alw"><b>1.02</b><small>36% FG · 35%</small></span></div>
+                <div class="brief-zone-row"><span class="zname">Paint</span><span class="zv off"><b>1.16</b><small>56% FG · 33%</small></span><span class="zv alw"><b>1.12</b><small>54% FG · 31%</small></span></div>
+                <div class="brief-zone-row"><span class="zname">Mid</span><span class="zv off"><b>0.86</b><small>41% FG · 29%</small></span><span class="zv alw"><b>0.88</b><small>42% FG · 34%</small></span></div>
+                <div class="brief-zone-key"><span><i style="background:var(--orange)"></i>Gunners offence</span><span><i style="background:var(--blue)"></i>Our defence allows</span><span>FG pts/shot</span></div>
+              </div>
+              <div class="brief-side">
+                <div class="sec-kicker"><b>04</b> Attack</div>
+                <h4 style="margin:6px 0 12px">Our offence vs what they allow</h4>
+                <div class="brief-priority">
+                  <div class="ptag atk">◈ Film review priority</div>
+                  <p>We score <b>1.14 FG pts/shot in the paint</b>; they allow 1.18 on 37% of attempts and 34.2 paint points a game. <b>#23’s 3.5 fouls a game</b> is the lever.</p>
+                </div>
+                <div class="brief-zone-row"><span class="zname">3PT</span><span class="zv off"><b>1.01</b><small>35% FG · 37%</small></span><span class="zv alw"><b>1.03</b><small>36% FG · 38%</small></span></div>
+                <div class="brief-zone-row"><span class="zname">Paint</span><span class="zv off"><b>1.14</b><small>58% FG · 42%</small></span><span class="zv alw"><b>1.18</b><small>60% FG · 37%</small></span></div>
+                <div class="brief-zone-row"><span class="zname">Mid</span><span class="zv off"><b>0.82</b><small>40% FG · 21%</small></span><span class="zv alw"><b>0.86</b><small>41% FG · 25%</small></span></div>
+                <div class="brief-zone-key"><span><i style="background:var(--orange)"></i>Our offence</span><span><i style="background:var(--blue)"></i>Gunners allow</span><span>FG pts/shot</span></div>
+              </div>
+            </div>
+          </section>
+
+          <section class="brief-sec">
+            <div class="sec-kicker"><b>05</b> Evidence &amp; games</div>
+            <h3>Where this comes from</h3>
+            <div class="brief-evidence">
+              <div class="brief-ev-team">
+                <div class="et"><strong>Klosterneuburg Dukes</strong><a href="#">Full-season scouting ↗</a></div>
+                <p><b>9 of 10</b> prior games usable · <b>318</b> mapped FGA · 7 box-reconciled</p>
+              </div>
+              <div class="brief-ev-team">
+                <div class="et"><strong>Oberwart Gunners</strong><a href="#">Full-season scouting ↗</a></div>
+                <p><b>9 of 10</b> prior games usable · <b>294</b> mapped FGA · 7 box-reconciled</p>
+              </div>
+            </div>
+            <div class="brief-ev-games">
+              <div class="brief-ev-row"><span><b>2 Nov</b> v Vienna</span><span>Home · W 84–72</span><span class="st">used · 68 mapped</span></div>
+              <div class="brief-ev-row"><span><b>26 Oct</b> v Kapfenberg</span><span>Away · L 74–81</span><span class="st">used · 66 mapped</span></div>
+              <div class="brief-ev-row"><span><b>19 Oct</b> v Gmunden</span><span>Away · W 88–79</span><span class="st">used · 70 mapped</span></div>
+              <div class="brief-ev-row"><span><b>14 Oct</b> v Oberwart</span><span>Home · W 82–77 · H2H</span><span class="st">used · 61 mapped</span></div>
+              <div class="brief-ev-row"><span><b>28 Sep</b> v Graz</span><span>Away · W 91–84</span><span class="st excl">excluded · partial coverage</span></div>
+              <div class="brief-ev-row"><span style="color:var(--text-3)">Showing 5 of 20 eligible team-games</span><span></span><span class="how" style="font-size:11px">Open evidence drawer →</span></div>
+            </div>
+            <p class="brief-zone-key" style="margin-top:12px">Historical observations for film and game preparation, not predictions. Priority requires ≥3 usable games, ≥60% coverage and ≥20 attempts per side in the area.</p>
+          </section>
+        </main>
+      </div>
+      <div class="brief-foot">
+        <span>Report built from completed Superliga games strictly before tip-off · Historical observations, not predictions</span>
+        <button type="button">↻ Recheck data</button>
+      </div>
+    </div>
+    <div class="alt-notes">
+      <div class="note-card"><h4>What changes</h4><p>One reading column with a quiet contents rail. Serif editorial headings, almost no boxed cards, the evidence reduced to a single coverage line and a closing section. The three priorities are written as a short brief before any table.</p></div>
+      <div class="note-card good"><h4>Best for</h4><p>Reading top to bottom before training or a shootaround — and for <b>printing / PDF</b>. The page reads like a coach’s briefing document and makes the “so what” the first thing you see.</p></div>
+      <div class="note-card warn"><h4>Trade-offs</h4><p>Longer scroll; zone tables and evidence sit lower than in the current shell. Needs the sticky contents rail to work well on desktop. Least “dashboard” feel of the three.</p></div>
+    </div>
+  </section>
+
+  <!-- ================= B · SPLIT BOARD ================= -->
+  <section class="alt-block" id="altB">
+    <div class="alt-head">
+      <div class="alt-id">
+        <span class="alt-letter">B</span>
+        <div>
+          <h2>Split Board</h2>
+          <p>A mirrored, two-sided tactical board — DEFEND and ATTACK face each other across a centre line, with personnel as a bench strip below.</p>
+        </div>
+      </div>
+      <div class="alt-tags"><span>Desktop / big screen</span><span>Highest scan density</span><span>No hero</span></div>
+    </div>
+
+    <div class="frame split">
+      <div class="split-top">
+        <span class="split-back">← Gamecast</span>
+        <div class="split-fixture-inline">
+          <span class="crest orange">KD</span><span class="tname">Klosterneuburg Dukes</span>
+          <span class="vs">VS</span>
+          <span class="crest blue">OG</span><span class="tname">Oberwart Gunners</span>
+        </div>
+        <span class="spacer"></span>
+        <div class="split-persp">PREPARING AS
+          <div class="seg" role="group" aria-label="Perspective sample">
+            <button class="on" type="button">Dukes</button>
+            <button type="button">Gunners</button>
+          </div>
+        </div>
+        <button class="split-sources-btn" type="button">Sources · 18 games</button>
+      </div>
+
+      <div class="split-context">
+        <span><b>Round 12</b> · Fri 14 Nov · 19:00</span><i></i>
+        <span><b>9 of 10</b> prior games usable</span><i></i>
+        <span><b>612</b> mapped FGA</span><i></i>
+        <span><b>66%</b> shot coverage</span><i></i>
+        <span style="color:var(--amber)">1 partial game excluded</span>
+        <span class="push"><a href="#">How this is built</a></span>
+      </div>
+
+      <div class="split-board">
+        <div class="split-side defend">
+          <div class="side-kicker">◈ DEFEND <span class="flow">Gunners offence → our defence</span></div>
+          <h3>Take away the corner three</h3>
+          <div class="side-focus">
+            <div class="flabel">◎ FILM REVIEW PRIORITY</div>
+            <div class="fname">3PT <small>Left corner is the leak</small></div>
+            <div class="fmetrics">
+              <span><strong>1.08</strong><small>Gunners FG pts/shot</small></span>
+              <span><strong>1.02</strong><small>We allow</small></span>
+            </div>
+            <p>Gunners take <b>38% of shots from three</b>; we allow 1.02. Close out <b>#7’s left corner</b> first — 14 FGA at 50%.</p>
+          </div>
+          <div class="zone-axis"><span></span><span class="atk">Gunners offence</span><span class="def">Our defence allows</span></div>
+          <div class="szrow">
+            <span class="zname">3PT</span>
+            <div class="szstat"><div class="line"><b>1.08</b><span>43%</span><small>38% of att.</small></div><div class="sbar orange"><i style="width:38%"></i></div></div>
+            <div class="szstat"><div class="line"><b>1.02</b><span>36%</span><small>35% of att.</small></div><div class="sbar blue"><i style="width:35%"></i></div></div>
+          </div>
+          <div class="szrow">
+            <span class="zname">Paint</span>
+            <div class="szstat"><div class="line"><b>1.16</b><span>56%</span><small>33% of att.</small></div><div class="sbar orange"><i style="width:33%"></i></div></div>
+            <div class="szstat"><div class="line"><b>1.12</b><span>54%</span><small>31% of att.</small></div><div class="sbar blue"><i style="width:31%"></i></div></div>
+          </div>
+          <div class="szrow">
+            <span class="zname">Mid</span>
+            <div class="szstat"><div class="line"><b>0.86</b><span>41%</span><small>29% of att.</small></div><div class="sbar orange"><i style="width:29%"></i></div></div>
+            <div class="szstat"><div class="line"><b>0.88</b><span>42%</span><small>34% of att.</small></div><div class="sbar blue"><i style="width:34%"></i></div></div>
+          </div>
+          <div class="side-foot">Large value = field-goal points per shot · bars = share of mapped attempts, not predicted scoring.</div>
+        </div>
+
+        <div class="split-mid" aria-hidden="true">
+          <div class="vline"></div>
+          <div class="vsbadge">VS</div>
+          <div class="flip">Matchup</div>
+        </div>
+
+        <div class="split-side attack">
+          <div class="side-kicker">◈ ATTACK <span class="flow">Our offence → Gunners defence</span></div>
+          <h3>Attack the paint and #23</h3>
+          <div class="side-focus">
+            <div class="flabel">◎ FILM REVIEW PRIORITY</div>
+            <div class="fname">Paint <small>#23 is the target</small></div>
+            <div class="fmetrics">
+              <span><strong>1.14</strong><small>Our FG pts/shot</small></span>
+              <span><strong>1.18</strong><small>Gunners allow</small></span>
+            </div>
+            <p>We score <b>1.14</b>; they allow <b>1.18</b> on 37% of attempts and 34.2 paint points a game. Attack <b>#23</b> — 3.5 fouls per game.</p>
+          </div>
+          <div class="zone-axis"><span></span><span class="atk">Our offence</span><span class="def">Gunners allow</span></div>
+          <div class="szrow">
+            <span class="zname">3PT</span>
+            <div class="szstat"><div class="line"><b>1.01</b><span>35%</span><small>37% of att.</small></div><div class="sbar orange"><i style="width:37%"></i></div></div>
+            <div class="szstat"><div class="line"><b>1.03</b><span>36%</span><small>38% of att.</small></div><div class="sbar blue"><i style="width:38%"></i></div></div>
+          </div>
+          <div class="szrow">
+            <span class="zname">Paint</span>
+            <div class="szstat"><div class="line"><b>1.14</b><span>58%</span><small>42% of att.</small></div><div class="sbar orange"><i style="width:42%"></i></div></div>
+            <div class="szstat"><div class="line"><b>1.18</b><span>60%</span><small>37% of att.</small></div><div class="sbar blue"><i style="width:37%"></i></div></div>
+          </div>
+          <div class="szrow">
+            <span class="zname">Mid</span>
+            <div class="szstat"><div class="line"><b>0.82</b><span>40%</span><small>21% of att.</small></div><div class="sbar orange"><i style="width:21%"></i></div></div>
+            <div class="szstat"><div class="line"><b>0.86</b><span>41%</span><small>25% of att.</small></div><div class="sbar blue"><i style="width:25%"></i></div></div>
+          </div>
+          <div class="side-foot">Large value = field-goal points per shot · bars = share of mapped attempts, not predicted scoring.</div>
+        </div>
+      </div>
+
+      <div class="split-people">
+        <div class="split-people-head">
+          <h4><small>WHO TO PREPARE FOR</small>Gunners’ scoring threats</h4>
+          <span>FG points exclude free throws · top 3 by tracked field-goal points</span>
+        </div>
+        <div class="split-person-grid">
+          <div class="sp-card">
+            <span class="sj">#7</span>
+            <div class="sname"><strong>M. Hofbauer</strong><small>Guard · 47% FG</small></div>
+            <div class="spts"><b>142</b><small>FG pts</small></div>
+            <svg class="mini-court scourt" style="width:32px;height:30px" viewBox="0 0 54 50" aria-hidden="true"><rect x="2" y="2" width="50" height="46" rx="2" fill="#0e1118" stroke="rgba(255,255,255,.16)"/><path d="M 4 18 A 25 25 0 0 1 50 18" fill="none" stroke="rgba(255,255,255,.22)"/><circle cx="8" cy="24" r="3" fill="#fb923c" opacity=".9"/><circle cx="46" cy="22" r="2.4" fill="#fb923c" opacity=".7"/><circle cx="27" cy="40" r="2.6" fill="#60a5fa" opacity=".7"/></svg>
+            <div class="sdiet"><span>3PT 58%</span><span>Paint 22%</span><span>Mid 20%</span></div>
+            <div class="snote">Left corner <b>50% on 14 FGA</b> · team 44% there</div>
+          </div>
+          <div class="sp-card">
+            <span class="sj">#12</span>
+            <div class="sname"><strong>L. Pinter</strong><small>Forward · 61% rim</small></div>
+            <div class="spts"><b>118</b><small>FG pts</small></div>
+            <svg class="mini-court scourt" style="width:32px;height:30px" viewBox="0 0 54 50" aria-hidden="true"><rect x="2" y="2" width="50" height="46" rx="2" fill="#0e1118" stroke="rgba(255,255,255,.16)"/><path d="M 4 18 A 25 25 0 0 1 50 18" fill="none" stroke="rgba(255,255,255,.22)"/><circle cx="27" cy="40" r="4" fill="#fb923c" opacity=".9"/><circle cx="24" cy="36" r="2.2" fill="#fb923c" opacity=".7"/><circle cx="30" cy="37" r="2.2" fill="#fb923c" opacity=".7"/></svg>
+            <div class="sdiet"><span>Paint 60%</span><span>Mid 28%</span><span>3PT 12%</span></div>
+            <div class="snote">Rim <b>61% on 22 FGA</b> · 3.4 OREB · 58% FT</div>
+          </div>
+          <div class="sp-card">
+            <span class="sj">#4</span>
+            <div class="sname"><strong>D. Steiner</strong><small>Guard · 42% FG</small></div>
+            <div class="spts"><b>86</b><small>FG pts</small></div>
+            <svg class="mini-court scourt" style="width:32px;height:30px" viewBox="0 0 54 50" aria-hidden="true"><rect x="2" y="2" width="50" height="46" rx="2" fill="#0e1118" stroke="rgba(255,255,255,.16)"/><path d="M 4 18 A 25 25 0 0 1 50 18" fill="none" stroke="rgba(255,255,255,.22)"/><circle cx="27" cy="27" r="3" fill="#fb923c" opacity=".85"/><circle cx="32" cy="31" r="2" fill="#fb923c" opacity=".65"/><circle cx="46" cy="30" r="2" fill="#60a5fa" opacity=".6"/></svg>
+            <div class="sdiet"><span>Paint 48%</span><span>3PT 34%</span><span>Mid 18%</span></div>
+            <div class="snote">Non-rim paint <b>42% on 12 FGA</b> · 2.1 STL</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="split-foot">
+        <div class="facts">
+          <span><b>Evidence:</b> 9 usable games per team</span>
+          <span>612 mapped FGA</span>
+          <span>Box-reconciled 7 of 9</span>
+          <span class="warn">1 partial game excluded</span>
+          <span>Historical observations, not predictions</span>
+        </div>
+        <span class="push"><button type="button">Open evidence · 18 games ↗</button></span>
+      </div>
+    </div>
+
+    <div class="alt-notes">
+      <div class="note-card"><h4>What changes</h4><p>The hero disappears. A compact top bar merges fixture, date, perspective and sources; coverage becomes a slim strip; the game plan is a mirror: <b>DEFEND | ATTACK</b> with a centre line. Personnel moves to a horizontal bench strip below.</p></div>
+      <div class="note-card good"><h4>Best for</h4><p>Scanning both ends at once on a laptop or team-room screen. It mirrors how coaches describe a game plan — “what we take away” and “what we attack” — and puts every zone, both sides of the comparison, above the fold.</p></div>
+      <div class="note-card warn"><h4>Trade-offs</h4><p>Two columns create eye movement and tension; source detail is one click away rather than on the page. On narrow screens the board stacks, so it is less distinctive on a phone.</p></div>
+    </div>
+  </section>
+
+  <!-- ================= C · FILM ROOM ================= -->
+  <section class="alt-block" id="altC">
+    <div class="alt-head">
+      <div class="alt-id">
+        <span class="alt-letter">C</span>
+        <div>
+          <h2>Film Room</h2>
+          <p>A calm, tabbed workspace: one question per screen, starting with the three keys and tucking sources behind their own tab.</p>
+        </div>
+      </div>
+      <div class="alt-tags"><span>Mobile-first</span><span>Progressive disclosure</span><span>Easy to extend</span></div>
+    </div>
+
+    <div class="frame fr">
+      <div class="fr-top">
+        <span class="fr-back">← Gamecast</span>
+        <div class="fr-fixture">
+          <span class="crest orange">KD</span> Klosterneuburg Dukes
+          <span class="vs">VS</span>
+          <span class="crest blue">OG</span> Oberwart Gunners
+          <span class="when">Fri 14 Nov · 19:00</span>
+        </div>
+        <span class="spacer"></span>
+        <div class="fr-persp">PREPARING AS
+          <div class="seg" role="group" aria-label="Perspective sample">
+            <button class="on" type="button">Dukes</button>
+            <button type="button">Gunners</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="fr-tabs" role="tablist" aria-label="Film Room tabs sample">
+        <button class="on" type="button" data-tab="ov" role="tab" aria-selected="true">Overview</button>
+        <button type="button" data-tab="pe" role="tab" aria-selected="false">Personnel <span class="cnt">3</span></button>
+        <button type="button" data-tab="de" role="tab" aria-selected="false">Defend</button>
+        <button type="button" data-tab="at" role="tab" aria-selected="false">Attack</button>
+        <button type="button" data-tab="so" role="tab" aria-selected="false">Sources <span class="cnt">18</span></button>
+      </div>
+
+      <div class="fr-body">
+
+        <!-- Overview -->
+        <div class="fr-pane on" id="fr-ov" role="tabpanel">
+          <div class="fr-hero">
+            <div class="kicker">GAME PLAN · 3 KEYS</div>
+            <h3>How we beat Oberwart on Friday</h3>
+            <p><b>9 usable prior games</b> · 612 mapped FGA · 66% shot coverage · 1 partial game excluded — <span style="text-decoration:underline;text-decoration-color:var(--border-strong);text-underline-offset:3px">how this is built</span></p>
+          </div>
+          <div class="fr-keys">
+            <div class="fr-key def">
+              <span class="idx">01</span>
+              <div>
+                <div class="top"><span class="pill def">DEFEND</span><span class="pill good">Strong sample · 9 games</span></div>
+                <h4>Close out the left corner three</h4>
+                <p>Gunners shoot <b>44% from the left corner on 18 FGA</b>, and #7 alone has taken 14 of them at 50%. Our defence allows 38% there. Run him off it and his next look is the right-wing three. <small>49 FGA mapped in the area</small></p>
+              </div>
+            </div>
+            <div class="fr-key def">
+              <span class="idx">02</span>
+              <div>
+                <div class="top"><span class="pill def">DEFEND</span><span class="pill good">Strong sample · 9 games</span></div>
+                <h4>Slow them down — cut the fast-break points</h4>
+                <p><b>11.4 fast-break points per game</b> (league 8.9) at 74.1 estimated possessions. Their first five minutes after half-time are −3.1 — the start of Q3 is where we can build a lead. <small>Analysis available for 7 of 9 games</small></p>
+              </div>
+            </div>
+            <div class="fr-key atk">
+              <span class="idx">03</span>
+              <div>
+                <div class="top"><span class="pill atk">ATTACK</span><span class="pill good">Strong sample · 9 games</span></div>
+                <h4>Play through the paint and make #23 defend</h4>
+                <p>Gunners allow <b>1.18 FG points per shot in the paint</b> and 34.2 paint points a game. #23 commits 3.5 fouls in 22.9 minutes — attack him in space and make his rotations late. <small>412 paint FGA mapped</small></p>
+              </div>
+            </div>
+          </div>
+          <div class="fr-two">
+            <div class="fr-glance def">
+              <div class="gt"><h5>Defend at a glance</h5><span>Gunners offence → our defence</span></div>
+              <div class="bigline">Take away 3PT<small>1.08 FG pts/shot allowed vs 1.02 — the leak is the left corner.</small></div>
+              <div class="zline"><span class="zl">3PT</span><div class="zb"><i style="width:76%"></i></div><b>1.08 → 1.02</b></div>
+              <div class="zline"><span class="zl">Paint</span><div class="zb"><i style="width:60%"></i></div><b>1.16 → 1.12</b></div>
+              <div class="zline"><span class="zl">Mid</span><div class="zb"><i style="width:34%"></i></div><b>0.86 → 0.88</b></div>
+              <span class="more">Open Defend ↗</span>
+            </div>
+            <div class="fr-glance atk">
+              <div class="gt"><h5>Attack at a glance</h5><span>Our offence → Gunners defence</span></div>
+              <div class="bigline">Attack the paint<small>Gunners allow 1.18 FG pts/shot in the paint on 37% of attempts.</small></div>
+              <div class="zline"><span class="zl">3PT</span><div class="zb"><i style="width:52%"></i></div><b>1.01 → 1.03</b></div>
+              <div class="zline"><span class="zl">Paint</span><div class="zb"><i style="width:80%"></i></div><b>1.14 → 1.18</b></div>
+              <div class="zline"><span class="zl">Mid</span><div class="zb"><i style="width:28%"></i></div><b>0.82 → 0.86</b></div>
+              <span class="more">Open Attack ↗</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Personnel -->
+        <div class="fr-pane" id="fr-pe" role="tabpanel">
+          <div class="fr-sec-head">
+            <h3>Who to prepare for</h3>
+            <p>Gunners’ highest tracked scorers · FG points exclude free throws · 9 games</p>
+          </div>
+          <div class="fr-players">
+            <div class="fr-player">
+              <span class="sj">#7</span>
+              <svg class="mini-court" viewBox="0 0 54 50" aria-hidden="true"><rect x="2" y="2" width="50" height="46" rx="2" fill="#0e1118" stroke="rgba(255,255,255,.16)"/><path d="M 4 18 A 25 25 0 0 1 50 18" fill="none" stroke="rgba(255,255,255,.22)"/><circle cx="8" cy="24" r="3" fill="#fb923c" opacity=".9"/><circle cx="46" cy="22" r="2.4" fill="#fb923c" opacity=".7"/><circle cx="27" cy="40" r="2.6" fill="#60a5fa" opacity=".7"/></svg>
+              <div class="nm"><strong>M. Hofbauer</strong><small>Guard · 47% FG · 9 games</small></div>
+              <div class="pts"><b>142</b><small>FG points</small></div>
+              <div class="desc">Left corner <b>50% on 14 FGA</b>; right wing 45% on 11. Team shoots 44% from the left corner.</div>
+            </div>
+            <div class="fr-player">
+              <span class="sj">#12</span>
+              <svg class="mini-court" viewBox="0 0 54 50" aria-hidden="true"><rect x="2" y="2" width="50" height="46" rx="2" fill="#0e1118" stroke="rgba(255,255,255,.16)"/><path d="M 4 18 A 25 25 0 0 1 50 18" fill="none" stroke="rgba(255,255,255,.22)"/><circle cx="27" cy="40" r="4" fill="#fb923c" opacity=".9"/><circle cx="24" cy="36" r="2.2" fill="#fb923c" opacity=".7"/><circle cx="30" cy="37" r="2.2" fill="#fb923c" opacity=".7"/></svg>
+              <div class="nm"><strong>L. Pinter</strong><small>Forward · 61% rim · 9 games</small></div>
+              <div class="pts"><b>118</b><small>FG points</small></div>
+              <div class="desc">Rim <b>61% on 22 FGA</b>; 3.4 OREB and 0.61 FTA/FGA but 58% FT — wall up, don’t bail him out.</div>
+            </div>
+            <div class="fr-player">
+              <span class="sj">#4</span>
+              <svg class="mini-court" viewBox="0 0 54 50" aria-hidden="true"><rect x="2" y="2" width="50" height="46" rx="2" fill="#0e1118" stroke="rgba(255,255,255,.16)"/><path d="M 4 18 A 25 25 0 0 1 50 18" fill="none" stroke="rgba(255,255,255,.22)"/><circle cx="27" cy="27" r="3" fill="#fb923c" opacity=".85"/><circle cx="32" cy="31" r="2" fill="#fb923c" opacity=".65"/><circle cx="46" cy="30" r="2" fill="#60a5fa" opacity=".6"/></svg>
+              <div class="nm"><strong>D. Steiner</strong><small>Guard · 42% FG · 9 games</small></div>
+              <div class="pts"><b>86</b><small>FG points</small></div>
+              <div class="desc">Non-rim paint <b>42% on 12 FGA</b>; team-high 2.1 STL — deny the entry pass.</div>
+            </div>
+          </div>
+          <p class="fr-zone-note">Full team list — including rotation and low-volume players — lives in full team scouting. FG points are derived from located field goals only.</p>
+        </div>
+
+        <!-- Defend -->
+        <div class="fr-pane" id="fr-de" role="tabpanel">
+          <div class="fr-sec-head">
+            <h3>Their offence vs what we give up</h3>
+            <p>Gunners offence · 9 usable games · 612 mapped FGA</p>
+          </div>
+          <div class="fr-focus def">
+            <div class="fl">◈ FILM REVIEW PRIORITY</div>
+            <h4>Take away the three — left corner is the leak</h4>
+            <div class="fm"><span><strong>1.08</strong><small>Gunners FG pts/shot</small></span><span><strong>1.02</strong><small>We allow</small></span></div>
+            <p>Gunners take <b>38% of shots from three</b> and score 1.08 FG points per shot there; we allow 1.02. Close out <b>#7’s left corner</b> first — 14 FGA at 50%.</p>
+          </div>
+          <div class="fr-zones">
+            <div class="fr-zrow"><span>Area</span><span>Gunners offence</span><span>Our defence allows</span></div>
+            <div class="fr-zrow">
+              <span class="zn">3PT</span>
+              <div class="fr-zone-val off"><div class="lv"><b>1.08</b><span>43%</span><small>38% of att.</small></div><div class="zb"><i style="width:38%"></i></div></div>
+              <div class="fr-zone-val alw"><div class="lv"><b>1.02</b><span>36%</span><small>35% of att.</small></div><div class="zb"><i style="width:35%"></i></div></div>
+            </div>
+            <div class="fr-zrow">
+              <span class="zn">Paint</span>
+              <div class="fr-zone-val off"><div class="lv"><b>1.16</b><span>56%</span><small>33% of att.</small></div><div class="zb"><i style="width:33%"></i></div></div>
+              <div class="fr-zone-val alw"><div class="lv"><b>1.12</b><span>54%</span><small>31% of att.</small></div><div class="zb"><i style="width:31%"></i></div></div>
+            </div>
+            <div class="fr-zrow">
+              <span class="zn">Mid</span>
+              <div class="fr-zone-val off"><div class="lv"><b>0.86</b><span>41%</span><small>29% of att.</small></div><div class="zb"><i style="width:29%"></i></div></div>
+              <div class="fr-zone-val alw"><div class="lv"><b>0.88</b><span>42%</span><small>34% of att.</small></div><div class="zb"><i style="width:34%"></i></div></div>
+            </div>
+          </div>
+          <p class="fr-zone-note">Values = field-goal points per shot · bars = share of mapped attempts, not predicted scoring. Priority requires ≥3 usable games, ≥60% coverage and ≥20 attempts per side in the area.</p>
+        </div>
+
+        <!-- Attack -->
+        <div class="fr-pane" id="fr-at" role="tabpanel">
+          <div class="fr-sec-head">
+            <h3>Our offence vs what they allow</h3>
+            <p>Our offence · 9 usable games · 612 mapped FGA</p>
+          </div>
+          <div class="fr-focus atk">
+            <div class="fl">◈ FILM REVIEW PRIORITY</div>
+            <h4>Attack the paint and make #23 defend</h4>
+            <div class="fm"><span><strong>1.14</strong><small>Our FG pts/shot</small></span><span><strong>1.18</strong><small>Gunners allow</small></span></div>
+            <p>We score <b>1.14</b>; Gunners allow <b>1.18</b> on 37% of attempts and 34.2 paint points a game. Attack <b>#23</b> — 3.5 fouls per game in 22.9 minutes.</p>
+          </div>
+          <div class="fr-zones">
+            <div class="fr-zrow"><span>Area</span><span>Our offence</span><span>Gunners allow</span></div>
+            <div class="fr-zrow">
+              <span class="zn">3PT</span>
+              <div class="fr-zone-val off"><div class="lv"><b>1.01</b><span>35%</span><small>37% of att.</small></div><div class="zb"><i style="width:37%"></i></div></div>
+              <div class="fr-zone-val alw"><div class="lv"><b>1.03</b><span>36%</span><small>38% of att.</small></div><div class="zb"><i style="width:38%"></i></div></div>
+            </div>
+            <div class="fr-zrow">
+              <span class="zn">Paint</span>
+              <div class="fr-zone-val off"><div class="lv"><b>1.14</b><span>58%</span><small>42% of att.</small></div><div class="zb"><i style="width:42%"></i></div></div>
+              <div class="fr-zone-val alw"><div class="lv"><b>1.18</b><span>60%</span><small>37% of att.</small></div><div class="zb"><i style="width:37%"></i></div></div>
+            </div>
+            <div class="fr-zrow">
+              <span class="zn">Mid</span>
+              <div class="fr-zone-val off"><div class="lv"><b>0.82</b><span>40%</span><small>21% of att.</small></div><div class="zb"><i style="width:21%"></i></div></div>
+              <div class="fr-zone-val alw"><div class="lv"><b>0.86</b><span>41%</span><small>25% of att.</small></div><div class="zb"><i style="width:25%"></i></div></div>
+            </div>
+          </div>
+          <p class="fr-zone-note">Values = field-goal points per shot · bars = share of mapped attempts, not predicted scoring. Zone splits use fixed basket orientation.</p>
+        </div>
+
+        <!-- Sources -->
+        <div class="fr-pane" id="fr-so" role="tabpanel">
+          <div class="fr-sec-head">
+            <h3>Sources &amp; evidence</h3>
+            <p>Completed Superliga games strictly before tip-off · 4-hour buffer for historical fixtures</p>
+          </div>
+          <div class="fr-source-grid">
+            <div class="fr-source-team">
+              <div class="st"><strong><span class="crest orange">KD</span>Klosterneuburg Dukes</strong><small>Your team</small></div>
+              <div class="fr-src-line"><span>Prior games usable</span><b>9 of 10</b></div>
+              <div class="fr-src-line"><span>Mapped FGA</span><b>318</b></div>
+              <div class="fr-src-line"><span>Box-reconciled</span><b>7 of 9</b></div>
+              <div class="fr-src-line"><span>Shot coverage</span><b>67%</b></div>
+            </div>
+            <div class="fr-source-team">
+              <div class="st"><strong><span class="crest blue">OG</span>Oberwart Gunners</strong><small>Opponent</small></div>
+              <div class="fr-src-line"><span>Prior games usable</span><b>9 of 10</b></div>
+              <div class="fr-src-line"><span>Mapped FGA</span><b>294</b></div>
+              <div class="fr-src-line"><span>Box-reconciled</span><b>7 of 9</b></div>
+              <div class="fr-src-line"><span>Shot coverage</span><b>64%</b></div>
+            </div>
+          </div>
+          <div class="fr-games">
+            <div class="fr-game"><span><b>2 Nov</b> · v Vienna (H) · W 84–72</span><small>68 mapped FGA</small><span class="ok">used</span></div>
+            <div class="fr-game"><span><b>26 Oct</b> · v Kapfenberg (A) · L 74–81</span><small>66 mapped FGA</small><span class="ok">used</span></div>
+            <div class="fr-game"><span><b>19 Oct</b> · v Gmunden (A) · W 88–79</span><small>70 mapped FGA</small><span class="ok">used</span></div>
+            <div class="fr-game"><span><b>14 Oct</b> · v Oberwart (H) · W 82–77 · H2H</span><small>61 mapped FGA</small><span class="ok">used</span></div>
+            <div class="fr-game"><span><b>28 Sep</b> · v Graz (A) · W 91–84</span><small>partial coverage</small><span class="ex">excluded</span></div>
+          </div>
+          <p class="fr-method">A usable game needs all regulation periods, at least ten mapped attempts per side and ≥75% of recorded field-goal attempts mapped. Shot counts include only located field goals with known outcomes; free throws, turnovers and lineup context are not modelled. Review priorities require ≥3 usable games and ≥60% game coverage for each team, ≥20 attempts per side in the area, ≥20% offence share and ≥1 FG point/shot. Historical observations for film and game preparation, not predictions or measured defensive tactics.</p>
+        </div>
+      </div>
+
+      <div class="fr-footer">
+        <span>Prepared for <b>Klosterneuburg Dukes</b> · Historical observations, not predictions</span>
+        <span>· 9 usable games per team · 1 partial excluded</span>
+        <span class="push"><button type="button">How this is built ↗</button></span>
+      </div>
+    </div>
+
+    <div class="alt-notes">
+      <div class="note-card"><h4>What changes</h4><p>Task tabs replace the single dashboard: <b>Overview</b> carries the three keys plus two glance cards; Personnel, Defend, Attack and Sources are each one focused screen. The big hero becomes a short title inside Overview, and evidence lives in its own tab with a slim footer cue.</p></div>
+      <div class="note-card good"><h4>Best for</h4><p>Mobile use and the night-before / morning-of check-in: one decision per screen and far fewer competing numbers. New breakdowns (situations, zones, roles) can slot in as extra tabs without crowding the overview.</p></div>
+      <div class="note-card warn"><h4>Trade-offs</h4><p>Key details are one click away; source confidence is not visible on every screen unless repeated in headers. If coaches mostly want everything on one page, tabs add friction. Active-tab state and deep links need to be designed carefully.</p></div>
+    </div>
+  </section>
+
+  <div style="margin-top:38px;padding:16px 18px;border:1px solid var(--border-strong);border-radius:14px;background:var(--surface);display:flex;gap:12px 16px;flex-wrap:wrap;align-items:baseline">
+    <span class="kicker" style="flex:none">Where I’d start</span>
+    <span style="color:var(--text-2);font-size:12.5px;line-height:1.6;max-width:1000px"><b style="color:var(--text)">B (Split Board)</b> as the desktop game-prep default — it puts the two decisions coaches actually make side by side and kills the hero. Pair it with <b style="color:var(--text)">A (Match Brief)</b> as the print / PDF view of the same data, and keep <b style="color:var(--text)">C (Film Room)</b> in mind as the mobile-first direction if most viewing happens on a phone.</span>
+  </div>
+
+  <footer style="margin-top:26px;padding-top:16px;border-top:1px solid var(--border);font-size:11px;color:var(--text-3);line-height:1.6">
+    <b style="color:var(--text-2)">About this exploration.</b> Static mockups using illustrative sample data; all three show the same fixture and numbers so only the shell differs. Typography, colours and atoms follow the app’s existing dark theme. Nothing here is wired into the app. The current shell lives in <code>src/components/MatchupScoutingView.tsx</code> and <code>src/components/matchupScouting.css</code>; all three alternatives keep the existing evidence rules from <code>basketball-scouting-review.md</code> (verified prior-games window, coverage and sample gates, fixed basket orientation, descriptive language).
+  </footer>
+
+</div>
+<script>
+  document.querySelectorAll('.fr-tabs button').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var root = btn.closest('.fr');
+      var target = btn.getAttribute('data-tab');
+      root.querySelectorAll('.fr-tabs button').forEach(function (b) {
+        var on = b === btn;
+        b.classList.toggle('on', on);
+        b.setAttribute('aria-selected', on ? 'true' : 'false');
+      });
+      root.querySelectorAll('.fr-pane').forEach(function (p) {
+        p.classList.toggle('on', p.id === 'fr-' + target);
+      });
+    });
+  });
+</script>
+</body>
+</html>

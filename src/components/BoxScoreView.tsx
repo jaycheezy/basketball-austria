@@ -7,6 +7,18 @@ import {
   isGameLive,
   parseMinutesToSeconds,
 } from '../api';
+import { useI18n } from '../i18n';
+import {
+  selectBoxScoreCardRecommendations,
+  type GameCardRecommendation,
+} from '../gameCardMetrics';
+import {
+  FloorGeneralGlyph,
+  PaintGlassGlyph,
+  ShotCastGlyph,
+  TakeoverGlyph,
+} from './GameCardGlyphs';
+import { computePlayerGameAdvanced } from '../pbpAnalytics';
 import type {
   Competitor,
   FixtureDetailData,
@@ -17,18 +29,30 @@ import type {
 
 interface BoxScoreViewProps {
   detail: FixtureDetailData;
+  pbpDetail?: FixtureDetailData | null;
   onSelectPlayer: (player: PlayerBoxRow, team: Competitor) => void;
+  onQuickShareCard?: (
+    player: PlayerBoxRow,
+    team: Competitor,
+    recommendation: GameCardRecommendation
+  ) => void;
   onOpenTeam: (entityId: string) => void;
 }
 
 type SortDirection = 'desc' | 'asc';
 
+interface ColumnTeamContext {
+  teamEntity: PlayerStatsValues;
+  gameMinutes: number;
+  isTeamRow?: boolean;
+}
+
 interface ColumnDef {
   key: string;
   label: string;
   compact: boolean;
-  sortValue: (s: PlayerStatsValues) => number;
-  renderCell: (s: PlayerStatsValues, isAllStats: boolean) => string;
+  sortValue: (s: PlayerStatsValues, ctx: ColumnTeamContext) => number;
+  renderCell: (s: PlayerStatsValues, isAllStats: boolean, ctx: ColumnTeamContext) => string;
   colorClass?: (s: PlayerStatsValues) => string;
 }
 
@@ -171,6 +195,27 @@ const COLUMNS: ColumnDef[] = [
     sortValue: (s) => s.efficiency ?? -999,
     renderCell: (s) => String(s.efficiency ?? '-'),
   },
+  {
+    key: 'ts',
+    label: 'TS%',
+    compact: false,
+    sortValue: (s, ctx) => computePlayerGameAdvanced(s, ctx).tsPct ?? -999,
+    renderCell: (s, _all, ctx) => {
+      const ts = computePlayerGameAdvanced(s, ctx).tsPct;
+      return ts != null ? `${ts.toFixed(0)}%` : '—';
+    },
+  },
+  {
+    key: 'usg',
+    label: 'USG%',
+    compact: false,
+    sortValue: (s, ctx) => computePlayerGameAdvanced(s, ctx).usgPct ?? -999,
+    renderCell: (s, _all, ctx) => {
+      if (ctx.isTeamRow) return '—';
+      const usg = computePlayerGameAdvanced(s, ctx).usgPct;
+      return usg != null ? `${usg.toFixed(0)}%` : '—';
+    },
+  },
 ];
 
 function formatPct(made: number, att: number): string {
@@ -178,10 +223,17 @@ function formatPct(made: number, att: number): string {
   return `${Math.round((made / att) * 100)}%`;
 }
 
-export function BoxScoreView({ detail, onSelectPlayer, onOpenTeam }: BoxScoreViewProps) {
+export function BoxScoreView({
+  detail,
+  pbpDetail = null,
+  onSelectPlayer,
+  onQuickShareCard,
+  onOpenTeam,
+}: BoxScoreViewProps) {
   const [allStats, setAllStats] = useState(false);
   const [sortKey, setSortKey] = useState<string | null>(null);
   const [sortDir, setSortDir] = useState<SortDirection>('desc');
+  const { msg } = useI18n();
 
   const live = isGameLive(detail.fixture.status);
 
@@ -213,7 +265,10 @@ export function BoxScoreView({ detail, onSelectPlayer, onOpenTeam }: BoxScoreVie
     return (
       <div className="section-stack">
         <div className="card" style={{ textAlign: 'center', color: 'var(--text-secondary)' }}>
-          Box score data is not available for this game yet.
+          {msg(
+            'Box score data is not available for this game yet.',
+            'Für dieses Spiel sind noch keine Boxscore-Daten verfügbar.'
+          )}
         </div>
       </div>
     );
@@ -228,29 +283,55 @@ export function BoxScoreView({ detail, onSelectPlayer, onOpenTeam }: BoxScoreVie
       <div className="section-stack">
         <div className="card" style={{ textAlign: 'center', padding: '28px 16px' }}>
           <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 6 }}>
-            Box Score Not Yet Available
+            {msg('Box Score Not Yet Available', 'Boxscore noch nicht verfügbar')}
           </div>
           <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
-            Player statistics will populate automatically once this game tips off. Use the
-            top game strip or the Games tab to inspect completed BSL box scores.
+            {msg(
+              'Player statistics will populate automatically once this game tips off. Use the top game strip or the Games tab to inspect completed box scores.',
+              'Spielerstatistiken erscheinen automatisch nach Spielbeginn. Über die obere Spielleiste oder den Tab „Spiele“ kannst du abgeschlossene Boxscores ansehen.'
+            )}
           </div>
         </div>
       </div>
     );
   }
 
-  const teamsToRender: Array<{ team: Competitor; block: TeamStatisticsBlock }> = [
-    { team: home, block: statsRoot.home },
-    { team: away, block: statsRoot.away },
+  const teamsToRender: Array<{
+    team: Competitor;
+    opp: Competitor;
+    block: TeamStatisticsBlock;
+  }> = [
+    { team: home, opp: away, block: statsRoot.home },
+    { team: away, opp: home, block: statsRoot.away },
   ];
+
+  const gameMinutes = useMemo(() => {
+    const regPeriods = detail.fixture.profile?.numberOfPeriods || 4;
+    const regLen = detail.fixture.profile?.periodLength || 10;
+    const otLen = detail.fixture.profile?.overtimeLength || 5;
+    const periods = (detail.periodData || []).filter(
+      (p) => p.started !== false || p.ended || p.teamScore != null
+    );
+    if (periods.length > 0) {
+      const sum = periods.reduce((acc, p) => {
+        const isOt = Boolean(p.isOvertime || p.periodId > regPeriods);
+        return acc + (p.durationMinutes || (isOt ? otLen : regLen));
+      }, 0);
+      if (sum > 0) return sum;
+    }
+    return regPeriods * regLen;
+  }, [detail]);
 
   return (
     <div>
-      {teamsToRender.map(({ team, block }, idx) => (
+      {teamsToRender.map(({ team, opp, block }, idx) => (
         <TeamBoxTable
           key={team.entityId}
           team={team}
+          opp={opp}
           block={block}
+          pbpDetail={pbpDetail}
+          gameMinutes={gameMinutes}
           staff={detail.teamStaff?.[team.entityId] || []}
           columns={visibleCols}
           allStats={allStats}
@@ -261,6 +342,11 @@ export function BoxScoreView({ detail, onSelectPlayer, onOpenTeam }: BoxScoreVie
           sortDir={sortDir}
           onSort={handleSort}
           onSelectPlayer={(p) => onSelectPlayer(p, team)}
+          onQuickShareCard={
+            onQuickShareCard
+              ? (p, rec) => onQuickShareCard(p, team, rec)
+              : undefined
+          }
           onOpenTeam={() => onOpenTeam(team.entityId)}
         />
       ))}
@@ -270,7 +356,10 @@ export function BoxScoreView({ detail, onSelectPlayer, onOpenTeam }: BoxScoreVie
 
 interface TeamBoxTableProps {
   team: Competitor;
+  opp: Competitor;
   block: TeamStatisticsBlock;
+  pbpDetail: FixtureDetailData | null;
+  gameMinutes: number;
   staff: Array<{ name: string; roleLabel?: string | null; role: string }>;
   columns: ColumnDef[];
   allStats: boolean;
@@ -281,12 +370,16 @@ interface TeamBoxTableProps {
   sortDir: SortDirection;
   onSort: (key: string) => void;
   onSelectPlayer: (player: PlayerBoxRow) => void;
+  onQuickShareCard?: (player: PlayerBoxRow, rec: GameCardRecommendation) => void;
   onOpenTeam: () => void;
 }
 
 function TeamBoxTable({
   team,
+  opp,
   block,
+  pbpDetail,
+  gameMinutes,
   staff,
   columns,
   allStats,
@@ -297,17 +390,33 @@ function TeamBoxTable({
   sortDir,
   onSort,
   onSelectPlayer,
+  onQuickShareCard,
   onOpenTeam,
 }: TeamBoxTableProps) {
+  const { msg } = useI18n();
   const rows = block.persons?.[0]?.rows || [];
   const activeSortCol = columns.find((c) => c.key === sortKey);
+  const entity = block.entity || {};
+  const colCtx: ColumnTeamContext = { teamEntity: entity, gameMinutes };
+  const teamRowCtx: ColumnTeamContext = { teamEntity: entity, gameMinutes, isTeamRow: true };
+
+  const recommendationsByPerson = useMemo(() => {
+    if (!onQuickShareCard) return new Map<string, GameCardRecommendation>();
+    return selectBoxScoreCardRecommendations({
+      rows,
+      team,
+      opp,
+      pbpDetail,
+      maxPerTeam: 3,
+    });
+  }, [rows, team, opp, pbpDetail, onQuickShareCard]);
 
   const sortList = (list: PlayerBoxRow[]) => {
     const copy = [...list];
     if (activeSortCol) {
       copy.sort((a, b) => {
-        const va = activeSortCol.sortValue(a.statistics || {});
-        const vb = activeSortCol.sortValue(b.statistics || {});
+        const va = activeSortCol.sortValue(a.statistics || {}, colCtx);
+        const vb = activeSortCol.sortValue(b.statistics || {}, colCtx);
         return sortDir === 'desc' ? vb - va : va - vb;
       });
     } else {
@@ -325,7 +434,6 @@ function TeamBoxTable({
   const dnpPlayers = rows.filter((r) => r.participated === false);
   const bench = [...benchPlayed, ...dnpPlayers];
 
-  const entity = block.entity || {};
   const extra = block.extra;
   const fgM = (entity.pointsTwoMade ?? 0) + (entity.pointsThreeMade ?? 0);
   const fgA = (entity.pointsTwoAttempted ?? 0) + (entity.pointsThreeAttempted ?? 0);
@@ -353,6 +461,8 @@ function TeamBoxTable({
   const renderPlayerRow = (row: PlayerBoxRow) => {
     const isDnp = row.participated === false;
     const stats = row.statistics || {};
+    const adv = !isDnp ? computePlayerGameAdvanced(stats, colCtx) : null;
+    const quickRec = !isDnp ? recommendationsByPerson.get(row.personId) : undefined;
 
     return (
       <tr
@@ -362,22 +472,72 @@ function TeamBoxTable({
       >
         <td className="sticky-col">
           <div className="player-cell">
-            {isLive && row.active && (
-              <span
-                title="On court"
-                style={{
-                  width: 6,
-                  height: 6,
-                  borderRadius: 99,
-                  background: '#22c55e',
-                  flexShrink: 0,
-                  boxShadow: '0 0 6px rgba(34, 197, 94, 0.8)',
+            <div className="player-cell-main">
+              {isLive && row.active && (
+                <span
+                  title={msg('On court', 'Am Feld')}
+                  style={{
+                    width: 6,
+                    height: 6,
+                    borderRadius: 99,
+                    background: '#22c55e',
+                    flexShrink: 0,
+                    boxShadow: '0 0 6px rgba(34, 197, 94, 0.8)',
+                  }}
+                />
+              )}
+              <span className="player-name">{formatShortPlayerName(row.personName)}</span>
+              {row.bib != null && row.bib !== '' && (
+                <span className="player-bib">#{row.bib}</span>
+              )}
+              {adv?.tripleDouble ? (
+                <span className="dd-badge td" title="Triple-Double">
+                  TD
+                </span>
+              ) : adv?.doubleDouble ? (
+                <span className="dd-badge" title="Double-Double">
+                  DD
+                </span>
+              ) : null}
+            </div>
+
+            {quickRec && onQuickShareCard && (
+              <button
+                type="button"
+                className={`box-share-pill ${quickRec.variant}`}
+                title={`1-tap Share: ${
+                  quickRec.variant === 'takeover'
+                    ? 'Game Takeover'
+                    : quickRec.variant === 'floorGeneral'
+                    ? 'Floor General'
+                    : quickRec.variant === 'paintGlass'
+                    ? 'Paint & Glass'
+                    : 'Shot Cast'
+                } (${quickRec.reason})`}
+                aria-label={`Share ${
+                  quickRec.variant === 'takeover'
+                    ? 'Game Takeover'
+                    : quickRec.variant === 'floorGeneral'
+                    ? 'Floor General'
+                    : quickRec.variant === 'paintGlass'
+                    ? 'Paint & Glass'
+                    : 'Shot Cast'
+                } card for ${row.personName} (${quickRec.reason})`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onQuickShareCard(row, quickRec);
                 }}
-              />
-            )}
-            <span className="player-name">{formatShortPlayerName(row.personName)}</span>
-            {row.bib != null && row.bib !== '' && (
-              <span className="player-bib">#{row.bib}</span>
+              >
+                {quickRec.variant === 'takeover' ? (
+                  <TakeoverGlyph size={13} />
+                ) : quickRec.variant === 'floorGeneral' ? (
+                  <FloorGeneralGlyph size={13} />
+                ) : quickRec.variant === 'paintGlass' ? (
+                  <PaintGlassGlyph size={13} />
+                ) : (
+                  <ShotCastGlyph size={13} />
+                )}
+              </button>
             )}
           </div>
         </td>
@@ -391,7 +551,7 @@ function TeamBoxTable({
             const extraCls = col.colorClass ? col.colorClass(stats) : '';
             return (
               <td key={col.key} className={`stat-val ${extraCls}`}>
-                {col.renderCell(stats, allStats)}
+                {col.renderCell(stats, allStats, colCtx)}
               </td>
             );
           })
@@ -421,7 +581,7 @@ function TeamBoxTable({
             onClick={onToggleAllStats}
             aria-pressed={allStats}
           >
-            <span>All Stats</span>
+            <span>{msg('All Stats', 'Alle Stats')}</span>
             <span className={`switch-track ${allStats ? 'on' : ''}`}>
               <span className="switch-thumb" />
             </span>
@@ -431,18 +591,18 @@ function TeamBoxTable({
 
       <div className="box-table-scroller">
         <table className="box-table">
-          <thead>{renderHeaderCells('STARTERS')}</thead>
+          <thead>{renderHeaderCells(msg('STARTERS', 'STARTER'))}</thead>
           <tbody>
             {starters.map(renderPlayerRow)}
 
-            {bench.length > 0 && renderHeaderCells('BENCH')}
+            {bench.length > 0 && renderHeaderCells(msg('BENCH', 'BANK'))}
             {bench.map(renderPlayerRow)}
 
             {/* TEAM Totals Row */}
             <tr className="team-total-row">
               <td className="sticky-col">TEAM</td>
               {columns.map((col) => (
-                <td key={col.key}>{col.renderCell(entity, allStats)}</td>
+                <td key={col.key}>{col.renderCell(entity, allStats, teamRowCtx)}</td>
               ))}
             </tr>
 
@@ -482,13 +642,58 @@ function TeamBoxTable({
       </div>
 
       <div className="box-footnote">
-        <span>
-          {isLive ? '● Green dot = currently on court · ' : ''}
+        <span className="box-footnote-main">
+          {isLive
+            ? msg(
+                '● Green dot = currently on court · ',
+                '● Grüner Punkt = aktuell am Feld · '
+              )
+            : ''}
+          {recommendationsByPerson.size > 0 && (() => {
+            const present = new Set(
+              Array.from(recommendationsByPerson.values()).map((r) => r.variant)
+            );
+            return (
+              <span className="box-footnote-legend">
+                {present.has('takeover') && (
+                  <span className="box-legend-item takeover">
+                    <TakeoverGlyph size={11} /> Takeover
+                  </span>
+                )}
+                {present.has('arcs') && (
+                  <span className="box-legend-item arcs">
+                    <ShotCastGlyph size={11} /> Shot Cast
+                  </span>
+                )}
+                {present.has('floorGeneral') && (
+                  <span className="box-legend-item floorGeneral">
+                    <FloorGeneralGlyph size={11} /> Floor Gen
+                  </span>
+                )}
+                {present.has('paintGlass') && (
+                  <span className="box-legend-item paintGlass">
+                    <PaintGlassGlyph size={11} /> Paint &amp; Glass
+                  </span>
+                )}
+                <span>{msg('— tap to share · ', '— tippen zum Teilen · ')}</span>
+              </span>
+            );
+          })()}
           {extra && (extra.rebounds ?? 0) > 0
-            ? `Team Rebounds: ${extra.rebounds} (${extra.reboundsOffensive ?? 0} Off / ${extra.reboundsDefensive ?? 0} Def)`
-            : 'Tap any player for shot chart & full splits'}
+            ? msg(
+                `Team Rebounds: ${extra.rebounds} (${extra.reboundsOffensive ?? 0} Off / ${extra.reboundsDefensive ?? 0} Def)`,
+                `Team-Rebounds: ${extra.rebounds} (${extra.reboundsOffensive ?? 0} Off / ${extra.reboundsDefensive ?? 0} Def)`
+              )
+            : msg(
+                'Tap any player for shot chart & full splits',
+                'Spieler antippen für Wurfkarte & Details'
+              )}
         </span>
-        {coach && <span>Coach: {coach.name}</span>}
+        {coach && (
+          <span>
+            {msg('Coach', 'Trainer')}: {coach.name}
+          </span>
+        )}
       </div>
     </div>
   );

@@ -4,6 +4,7 @@ import {
   formatPeriodShort,
   normalizeTeamGlowColor,
 } from '../api';
+import { useI18n } from '../i18n';
 import type { FixtureDetailData, PlayByPlayEvent } from '../types';
 
 interface PlayByPlayViewProps {
@@ -15,6 +16,7 @@ export function PlayByPlayView({ pbpDetail, loading }: PlayByPlayViewProps) {
   const [selectedPeriod, setSelectedPeriod] = useState<number | 'all'>('all');
   const [scoringOnly, setScoringOnly] = useState(false);
   const [newestFirst, setNewestFirst] = useState(true);
+  const { msg } = useI18n();
 
   const fixture = pbpDetail?.fixture;
   const home = fixture?.competitors.find((c) => c.isHome) || fixture?.competitors[0];
@@ -57,7 +59,10 @@ export function PlayByPlayView({ pbpDetail, loading }: PlayByPlayViewProps) {
     return (
       <div className="section-stack">
         <div className="card" style={{ textAlign: 'center', color: 'var(--text-secondary)' }}>
-          Play-by-play events are not available for this game yet.
+          {msg(
+            'Play-by-play events are not available for this game yet.',
+            'Für dieses Spiel sind noch keine Play-by-Play-Ereignisse verfügbar.'
+          )}
         </div>
       </div>
     );
@@ -71,7 +76,7 @@ export function PlayByPlayView({ pbpDetail, loading }: PlayByPlayViewProps) {
           className={`pill-btn ${selectedPeriod === 'all' ? 'active' : ''}`}
           onClick={() => setSelectedPeriod('all')}
         >
-          All
+          {msg('All', 'Alle')}
         </button>
         {periods.map((p) => (
           <button
@@ -89,7 +94,7 @@ export function PlayByPlayView({ pbpDetail, loading }: PlayByPlayViewProps) {
           className={`pill-btn ${scoringOnly ? 'active' : ''}`}
           onClick={() => setScoringOnly((v) => !v)}
         >
-          Scoring Only
+          {msg('Scoring Only', 'Nur Punkte')}
         </button>
 
         <button
@@ -97,14 +102,19 @@ export function PlayByPlayView({ pbpDetail, loading }: PlayByPlayViewProps) {
           className="pill-btn"
           onClick={() => setNewestFirst((v) => !v)}
         >
-          {newestFirst ? 'Newest ↓' : 'Oldest ↑'}
+          {newestFirst
+            ? msg('Newest ↓', 'Neueste ↓')
+            : msg('Oldest ↑', 'Älteste ↑')}
         </button>
       </div>
 
       <div className="pbp-list">
         {events.length === 0 ? (
           <div style={{ padding: 24, textAlign: 'center', color: 'var(--text-secondary)' }}>
-            No matching plays for the selected filter.
+            {msg(
+              'No matching plays for the selected filter.',
+              'Keine passenden Aktionen für diesen Filter.'
+            )}
           </div>
         ) : (
           events.map((ev) => {

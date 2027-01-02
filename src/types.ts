@@ -383,6 +383,13 @@ export interface PersonDetailData {
     colors?: TeamColors;
     averages?: Array<{ key: string; name: string; code?: string; value: number | string }>;
     info?: Array<{ key: string; label: string; value: string | number | null }>;
+    social?: {
+      instagram?: string | null;
+      facebook?: string | null;
+      twitter?: string | null;
+      website?: string | null;
+      wikipedia?: string | null;
+    } | null;
   };
   statistics?: {
     headers: StatHeader[];

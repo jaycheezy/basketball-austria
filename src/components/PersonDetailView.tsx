@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Check, ChevronDown, ChevronRight } from 'lucide-react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { ArrowLeft, ArrowUpRight, Check, ChevronDown, ChevronRight } from 'lucide-react';
 import {
   fetchEntityDetail,
   fetchPersonDetail,
@@ -9,9 +9,14 @@ import {
   getNationalityFlag,
   normalizeTeamGlowColor,
 } from '../api';
+import { useI18n } from '../i18n';
 import type { ViewMetaOverride } from '../metadata';
+import { isYouthLeague } from '../leagues';
+import { computePlayerSeasonAdvanced } from '../pbpAnalytics';
 import type { PersonTab } from '../routing';
+import { normalizeInstagram } from '../socialLinks';
 import {
+  isSnapshotMatching,
   loadPlayerSeasonShots,
   resolveBaselineWithFixtures,
   type SeasonShotsResult,
@@ -184,6 +189,36 @@ function PlayerNameDropdown({
   );
 }
 
+function InstagramGlyph({ size = 12 }: { size?: number }) {
+  const gradientId = `ig-grad-${useId().replace(/:/g, '')}`;
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke={`url(#${gradientId})`}
+      strokeWidth="2.2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      style={{ flexShrink: 0 }}
+    >
+      <defs>
+        <linearGradient id={gradientId} x1="0" y1="1" x2="1" y2="0">
+          <stop offset="0%" stopColor="#feda75" />
+          <stop offset="30%" stopColor="#fa7e1e" />
+          <stop offset="60%" stopColor="#d62976" />
+          <stop offset="100%" stopColor="#962fbf" />
+        </linearGradient>
+      </defs>
+      <rect x="2" y="2" width="20" height="20" rx="5.5" />
+      <circle cx="12" cy="12" r="4.2" />
+      <circle cx="17.5" cy="6.5" r="1" fill={`url(#${gradientId})`} stroke="none" />
+    </svg>
+  );
+}
+
 function buildStatMap(
   headers: StatHeader[],
   values: Array<number | string | null>
@@ -219,19 +254,21 @@ export function PersonDetailView({
 
   const [seasonShots, setSeasonShots] = useState<SeasonShotsResult | null>(null);
   const [shotMetric, setShotMetric] = useState<ShotMetric>('vsAvg');
+  const [splitsPaceMode, setSplitsPaceMode] = useState<'perGame' | 'per40'>('perGame');
   const [rosterCache, setRosterCache] = useState<Record<string, EntityRosterPlayer[]>>({});
   const [shotsLoading, setShotsLoading] = useState(false);
   const [shotsProgress, setShotsProgress] = useState<{ done: number; total: number }>({
     done: 0,
     total: 0,
   });
+  const { lang, msg } = useI18n();
 
   useEffect(() => {
     setCache({});
     setTab(initialTab);
     setSeasonShots(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [personId, websiteId, seasonId]);
+  }, [personId, websiteId, seasonId, lang]);
 
   useEffect(() => {
     setTab(initialTab);
@@ -366,7 +403,9 @@ export function PersonDetailView({
 
   const effectiveBaseline = useMemo(() => {
     if (!seasonShots) return null;
-    if (!serverBaselineSnapshot) return seasonShots.leagueBaseline;
+    if (!isSnapshotMatching(serverBaselineSnapshot, websiteId, seasonId)) {
+      return seasonShots.leagueBaseline;
+    }
     return resolveBaselineWithFixtures({
       websiteId,
       seasonId,
@@ -378,6 +417,16 @@ export function PersonDetailView({
 
   const log = cache.log?.log;
   const stats = cache.statistics?.statistics;
+
+  const instagramLink = useMemo(() => {
+    if (!person || isYouthLeague(leagueKey)) return null;
+    return normalizeInstagram(person.social?.instagram);
+  }, [person, leagueKey]);
+
+  const bioInfo =
+    person?.info?.filter(
+      (i) => i.key !== 'team' && i.key !== 'Date of birth' && i.value != null
+    ) ?? [];
 
   const findMatchingFixture = (dateIso: string, oppEntityId: string) => {
     const day = dateIso.slice(0, 10);
@@ -419,7 +468,7 @@ export function PersonDetailView({
                 color: 'var(--text-secondary)',
               }}
             >
-              <ArrowLeft size={15} /> Back
+              <ArrowLeft size={15} /> {msg('Back', 'Zurück')}
             </button>
 
             <ShareButton />
@@ -546,7 +595,7 @@ export function PersonDetailView({
               </div>
 
               {/* Bio tags */}
-              {person.info?.length ? (
+              {(bioInfo.length > 0 || instagramLink) && (
                 <div
                   style={{
                     display: 'flex',
@@ -557,28 +606,64 @@ export function PersonDetailView({
                     color: 'var(--text-secondary)',
                   }}
                 >
-                  {person.info
-                    .filter((i) => i.key !== 'team' && i.key !== 'Date of birth' && i.value != null)
-                    .map((i) => (
+                  {bioInfo.map((i) => (
+                    <span
+                      key={i.key}
+                      style={{
+                        padding: '3px 8px',
+                        borderRadius: 999,
+                        background: 'rgba(255,255,255,0.06)',
+                      }}
+                    >
+                      {i.key === 'height'
+                        ? `${i.value} cm`
+                        : i.key === 'age'
+                        ? `${msg('Age', 'Alter')} ${i.value}`
+                        : i.key === 'nationality'
+                        ? `${getNationalityFlag(String(i.value))} ${String(i.value)}`.trim()
+                        : String(i.value)}
+                    </span>
+                  ))}
+                  {instagramLink && (
+                    <a
+                      href={instagramLink.href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-label={`Instagram: ${instagramLink.label}`}
+                      title={instagramLink.label}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 5,
+                        padding: '3px 8px',
+                        borderRadius: 999,
+                        background: 'rgba(255,255,255,0.06)',
+                        color: 'var(--text)',
+                        textDecoration: 'none',
+                        fontWeight: 600,
+                        lineHeight: 1.35,
+                      }}
+                    >
+                      <InstagramGlyph />
                       <span
-                        key={i.key}
                         style={{
-                          padding: '3px 8px',
-                          borderRadius: 999,
-                          background: 'rgba(255,255,255,0.06)',
+                          maxWidth: 132,
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
                         }}
                       >
-                        {i.key === 'height'
-                          ? `${i.value} cm`
-                          : i.key === 'age'
-                          ? `Age ${i.value}`
-                          : i.key === 'nationality'
-                          ? `${getNationalityFlag(String(i.value))} ${String(i.value)}`.trim()
-                          : String(i.value)}
+                        {instagramLink.label}
                       </span>
-                    ))}
+                      <ArrowUpRight
+                        size={10}
+                        style={{ opacity: 0.55, flexShrink: 0 }}
+                        aria-hidden="true"
+                      />
+                    </a>
+                  )}
                 </div>
-              ) : null}
+              )}
 
               {/* Season Headline Averages */}
               {person.averages?.length ? (
@@ -635,21 +720,21 @@ export function PersonDetailView({
           className={`tab-btn ${tab === 'log' ? 'active' : ''}`}
           onClick={() => handleSelectTab('log')}
         >
-          Game Log
+          {msg('Game Log', 'Spielprotokoll')}
         </button>
         <button
           type="button"
           className={`tab-btn ${tab === 'statistics' ? 'active' : ''}`}
           onClick={() => handleSelectTab('statistics')}
         >
-          Season Splits
+          {msg('Season Splits', 'Saisonwerte')}
         </button>
         <button
           type="button"
           className={`tab-btn ${tab === 'shotchart' ? 'active' : ''}`}
           onClick={() => handleSelectTab('shotchart')}
         >
-          Shooting Efficiency
+          {msg('Shooting Efficiency', 'Wurfeffizienz')}
         </button>
       </div>
 
@@ -674,10 +759,10 @@ export function PersonDetailView({
             <div className="card">
               <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 8 }}>
                 {!person
-                  ? 'Loading player profile…'
-                  : `Aggregating season shots… ${
+                  ? msg('Loading player profile…', 'Spielerprofil wird geladen…')
+                  : `${msg('Aggregating season shots…', 'Saisonwürfe werden ausgewertet…')} ${
                       shotsProgress.total > 0
-                        ? `(${shotsProgress.done}/${shotsProgress.total} games)`
+                        ? `(${shotsProgress.done}/${shotsProgress.total} ${msg('games', 'Spiele')})`
                         : ''
                     }`}
               </div>
@@ -725,7 +810,7 @@ export function PersonDetailView({
                       letterSpacing: '0.02em',
                     }}
                   >
-                    SHOT EFFICIENCY MAP
+                    {msg('SHOT EFFICIENCY MAP', 'WURFEFFIZIENZ-KARTE')}
                   </div>
                   <span
                     style={{
@@ -752,7 +837,7 @@ export function PersonDetailView({
                   awayColor={teamColor}
                   showTeamLegend={false}
                   defaultMode="hex"
-                  defaultMetric="vsAvg"
+                  defaultMetric={shotMetric}
                   onMetricChange={setShotMetric}
                   leagueBaseline={effectiveBaseline}
                   leagueLabel={leagueShortName}
@@ -778,8 +863,10 @@ export function PersonDetailView({
             </>
           ) : (
             <div className="card" style={{ textAlign: 'center', color: 'var(--text-secondary)' }}>
-              No tracked shot coordinates found for {person?.name || 'this player'} this
-              season.
+              {msg(
+                `No tracked shot coordinates found for ${person?.name || 'this player'} this season.`,
+                `Keine erfassten Wurfkoordinaten für ${person?.name || 'diesen Spieler'} in dieser Saison.`
+              )}
             </div>
           )}
         </div>
@@ -791,8 +878,8 @@ export function PersonDetailView({
           <table className="box-table">
             <thead>
               <tr className="section-head">
-                <th className="sticky-col">GAME</th>
-                <th>RES</th>
+                <th className="sticky-col">{msg('GAME', 'SPIEL')}</th>
+                <th>{msg('RES', 'ERG')}</th>
                 <th>MIN</th>
                 <th>PTS</th>
                 <th>FG</th>
@@ -897,6 +984,47 @@ export function PersonDetailView({
       {/* Season Splits Tab */}
       {tab === 'statistics' && stats && (
         <div className="section-stack">
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 8,
+            }}
+          >
+            <span style={{ fontSize: 11.5, color: 'var(--text-secondary)', fontWeight: 600 }}>
+              {splitsPaceMode === 'per40'
+                ? msg(
+                    'FIBA Per-40-Minute Pace (min 5 MPG)',
+                    'FIBA Pro-40-Minuten-Werte (mind. 5 MPG)'
+                  )
+                : msg(
+                    'Per-Game & Advanced Efficiency',
+                    'Schnitt pro Spiel & Erweiterte Effizienz'
+                  )}
+            </span>
+            <div className="eff-side-toggle" role="tablist" aria-label={msg('Splits pace mode', 'Anzeigemodus')}>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={splitsPaceMode === 'perGame'}
+                className={splitsPaceMode === 'perGame' ? 'active' : ''}
+                onClick={() => setSplitsPaceMode('perGame')}
+              >
+                {msg('Per Game', 'Pro Spiel')}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={splitsPaceMode === 'per40'}
+                className={splitsPaceMode === 'per40' ? 'active' : ''}
+                onClick={() => setSplitsPaceMode('per40')}
+              >
+                {msg('Per 40m', 'Pro 40m')}
+              </button>
+            </div>
+          </div>
+
           {(stats.rows || []).map((row, idx) => {
             const m = buildStatMap(stats.headers, row.statistics);
 
@@ -917,12 +1045,24 @@ export function PersonDetailView({
               Number(m.pointsThreeMade ?? 0) * 3 +
               Number(m.freeThrowsMade ?? 0);
             const ppg = Number(m.pointsPerGame ?? 0);
+            const isCurrentActiveSeason =
+              Boolean(activeLogSeasonName && activeLogSeasonName === row.seasonName) ||
+              (idx === 0 && !activeLogSeasonName);
             const gp =
               activeLogSeasonName && activeLogSeasonName === row.seasonName && log?.rows?.length
                 ? log.rows.length
                 : ppg > 0
                 ? Math.max(1, Math.round(totalPoints / ppg))
                 : null;
+
+            const validTeamBox =
+              isCurrentActiveSeason &&
+              isSnapshotMatching(serverBaselineSnapshot, websiteId, seasonId)
+                ? serverBaselineSnapshot.teamBox?.[row.team.id] ?? null
+                : null;
+
+            const adv = computePlayerSeasonAdvanced(m, gp, validTeamBox);
+            const usePer40 = splitsPaceMode === 'per40' && adv.per40 != null;
 
             const fmtNum = (k: string, dec = 1) => {
               const v = m[k];
@@ -943,6 +1083,36 @@ export function PersonDetailView({
               return Number.isNaN(n) ? '—' : `${n.toFixed(1)}%`;
             };
 
+            const mainGrid: Array<[string, string]> = usePer40 && adv.per40
+              ? [
+                  ['MPG', formatMinutesExact(String(m.minutesPerGame || ''))],
+                  ['PTS/40', adv.per40.pts.toFixed(1)],
+                  ['REB/40', adv.per40.reb.toFixed(1)],
+                  ['AST/40', adv.per40.ast.toFixed(1)],
+                  ['FG%', fmtPct('fieldGoalsPercentage')],
+                  ['2P%', fmtPct('pointsTwoPercentage')],
+                  ['3P%', fmtPct('pointsThreePercentage')],
+                  ['FT%', fmtPct('freeThrowsPercentage')],
+                  ['STL/40', adv.per40.stl.toFixed(1)],
+                  ['BLK/40', adv.per40.blk.toFixed(1)],
+                  ['TO/40', adv.per40.tov.toFixed(1)],
+                  ['EFF/40', adv.per40.eff != null ? adv.per40.eff.toFixed(1) : '—'],
+                ]
+              : [
+                  ['MPG', formatMinutesExact(String(m.minutesPerGame || ''))],
+                  ['PPG', fmtNum('pointsPerGame')],
+                  ['RPG', fmtPerGame('rebounds')],
+                  ['APG', fmtPerGame('assists')],
+                  ['FG%', fmtPct('fieldGoalsPercentage')],
+                  ['2P%', fmtPct('pointsTwoPercentage')],
+                  ['3P%', fmtPct('pointsThreePercentage')],
+                  ['FT%', fmtPct('freeThrowsPercentage')],
+                  ['SPG', fmtPerGame('steals')],
+                  ['BPG', fmtPerGame('blocks')],
+                  ['TO/G', fmtPerGame('turnovers')],
+                  ['EFF/G', fmtPerGame('efficiency')],
+                ];
+
             return (
               <div key={`${row.seasonName}-${idx}`} className="card">
                 <div
@@ -961,6 +1131,11 @@ export function PersonDetailView({
                         · {gp} GP
                       </span>
                     )}
+                    {splitsPaceMode === 'per40' && !adv.per40 && (
+                      <span className="eff-sample-badge" style={{ marginLeft: 6 }}>
+                        &lt;5 MPG
+                      </span>
+                    )}
                   </div>
                   <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
                     {row.team.name}
@@ -977,20 +1152,7 @@ export function PersonDetailView({
                     fontVariantNumeric: 'tabular-nums',
                   }}
                 >
-                  {[
-                    ['MPG', formatMinutesExact(String(m.minutesPerGame || ''))],
-                    ['PPG', fmtNum('pointsPerGame')],
-                    ['RPG', fmtPerGame('rebounds')],
-                    ['APG', fmtPerGame('assists')],
-                    ['FG%', fmtPct('fieldGoalsPercentage')],
-                    ['2P%', fmtPct('pointsTwoPercentage')],
-                    ['3P%', fmtPct('pointsThreePercentage')],
-                    ['FT%', fmtPct('freeThrowsPercentage')],
-                    ['SPG', fmtPerGame('steals')],
-                    ['BPG', fmtPerGame('blocks')],
-                    ['TO/G', fmtPerGame('turnovers')],
-                    ['EFF/G', fmtPerGame('efficiency')],
-                  ].map(([label, val]) => (
+                  {mainGrid.map(([label, val]) => (
                     <div
                       key={label}
                       style={{
@@ -1007,6 +1169,38 @@ export function PersonDetailView({
                   ))}
                 </div>
 
+                {/* Advanced Efficiency Strip */}
+                {(adv.tsPct != null || adv.efgPct != null || adv.usgPct != null) && (
+                  <div className="season-adv-strip">
+                    <span>
+                      TS% <strong>{adv.tsPct != null ? `${adv.tsPct.toFixed(1)}%` : '—'}</strong>
+                    </span>
+                    <span>
+                      eFG% <strong>{adv.efgPct != null ? `${adv.efgPct.toFixed(1)}%` : '—'}</strong>
+                    </span>
+                    {adv.usgPct != null && (
+                      <span>
+                        USG% <strong>{adv.usgPct.toFixed(1)}%</strong>
+                      </span>
+                    )}
+                    {adv.astToRatio != null && (
+                      <span>
+                        AST/TO <strong>{adv.astToRatio.toFixed(2)}</strong>
+                      </span>
+                    )}
+                    {adv.threePtAttemptRate != null && (
+                      <span>
+                        3PAr <strong>{adv.threePtAttemptRate.toFixed(0)}%</strong>
+                      </span>
+                    )}
+                    {adv.ftAttemptRate != null && (
+                      <span>
+                        FTr <strong>{adv.ftAttemptRate.toFixed(0)}%</strong>
+                      </span>
+                    )}
+                  </div>
+                )}
+
                 <div
                   style={{
                     display: 'flex',
@@ -1017,7 +1211,7 @@ export function PersonDetailView({
                     borderTop: '1px solid var(--border)',
                   }}
                 >
-                  <span>Season Highs:</span>
+                  <span>{msg('Season Highs:', 'Saison-Bestwerte:')}</span>
                   <span style={{ color: 'var(--text)', fontWeight: 600 }}>
                     {m.maxPoints ?? 0} PTS · {m.maxRebounds ?? 0} REB · {m.maxAssists ?? 0} AST ·{' '}
                     {m.maxPointsThreeMade ?? 0} 3PM

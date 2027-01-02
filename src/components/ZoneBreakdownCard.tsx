@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { localizeZoneLabel, useI18n } from '../i18n';
 import {
   aggregateZones,
   formatSignedPct,
@@ -20,6 +21,7 @@ export function ZoneBreakdownCard({
   accentColor,
   compactGrid = false,
 }: ZoneBreakdownCardProps) {
+  const { lang, msg } = useI18n();
   const topZones = useMemo(() => {
     if (!shots.length) return [];
     const zs = aggregateZones(shots, leagueBaseline).filter((z) => z.attempts > 0);
@@ -36,7 +38,9 @@ export function ZoneBreakdownCard({
       className="card"
       style={compactGrid ? { padding: '10px 12px' } : undefined}
     >
-      <h3 className="card-title">Zone Efficiency &amp; Scoring Breakdown</h3>
+      <h3 className="card-title">
+        {msg('Zone Efficiency & Scoring Breakdown', 'Zonen-Effizienz & Punkteverteilung')}
+      </h3>
       <div className={compactGrid ? 'zone-breakdown-grid' : 'zone-breakdown-stack'}>
         {topZones.map((z) => {
           const deltaColor =
@@ -58,7 +62,9 @@ export function ZoneBreakdownCard({
                   fontVariantNumeric: 'tabular-nums',
                 }}
               >
-                <span style={{ fontWeight: 600 }}>{z.zone.label}</span>
+                <span style={{ fontWeight: 600 }}>
+                  {localizeZoneLabel(z.zone.id, z.zone.label, lang)}
+                </span>
                 <span style={{ textAlign: 'right' }}>
                   <strong>{z.pps.toFixed(2)} PPS</strong>{' '}
                   <span style={{ color: deltaColor, fontWeight: 700, fontSize: 11.5 }}>

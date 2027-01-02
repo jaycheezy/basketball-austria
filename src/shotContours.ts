@@ -1,6 +1,10 @@
 import {
   classifyShotZone,
   DEFAULT_LEAGUE_BASELINE,
+  formatSignedPct,
+  getPpsColorCenter,
+  PPS_COLOR_HALF_SPAN,
+  VS_AVG_COLOR_HALF_SPAN,
   type HexBin,
   type LeagueBaseline,
   type NormalizedShot,
@@ -104,6 +108,9 @@ export function generateEfficiencyContours(
   if (shots.length < 4) {
     return { bands: [], glows: [] };
   }
+  if (metric === 'volume' && !shots.some((s) => s.made)) {
+    return { bands: [], glows: [] };
+  }
 
   const STEP = 2.5; // SVG units per grid cell -> 61 x 57 grid (fast & crisp)
   const NX = Math.floor(150 / STEP) + 1;
@@ -119,6 +126,7 @@ export function generateEfficiencyContours(
   const sigmaEff = 11.2;
   const twoSigEffSq = 2 * sigmaEff * sigmaEff;
   const radCells = Math.ceil((sigmaEff * 2.5) / STEP);
+  const ppsCenter = getPpsColorCenter(baseline);
 
   for (const s of shots) {
     const zid = classifyShotZone(s);
@@ -126,13 +134,16 @@ export function generateEfficiencyContours(
     const shotPts = s.made ? (s.isThree ? 3 : 2) : 0;
     const shotPct = s.made ? 100 : 0;
 
+    // In volume mode, only score-bearing makes drive scoring contours (0-pt misses never create red rings)
+    if (metric === 'volume' && !s.made) continue;
+
     let normEff: number;
     if (metric === 'volume') {
-      normEff = s.made ? (s.isThree ? 0.85 : 0.55) : -0.15;
+      normEff = s.isThree ? 0.85 : 0.55;
     } else if (metric === 'pps') {
-      normEff = (shotPts - 1.0) / 0.42;
+      normEff = (shotPts - ppsCenter) / PPS_COLOR_HALF_SPAN;
     } else {
-      normEff = (shotPct - zb.fgPct) / 14;
+      normEff = (shotPct - zb.fgPct) / VS_AVG_COLOR_HALF_SPAN;
     }
 
     const cxIdx = Math.round(s.svgX / STEP);
@@ -142,7 +153,7 @@ export function generateEfficiencyContours(
     const minY = Math.max(0, cyIdx - radCells);
     const maxY = Math.min(NY - 1, cyIdx + radCells);
 
-    const densWeight = metric === 'volume' ? (s.made ? (s.isThree ? 1.4 : 1.1) : 0.35) : 1;
+    const densWeight = metric === 'volume' ? (s.isThree ? 1.5 : 1.0) : 1;
 
     for (let gy = minY; gy <= maxY; gy++) {
       const dy = gy * STEP - s.svgY;
@@ -236,10 +247,10 @@ export function generateEfficiencyContours(
           }
         };
 
-        // Determine local efficiency tone at this cell center (empirical Bayes shrunk)
-        const denSum = effDen[i00] + effDen[i10] + effDen[i11] + effDen[i01];
-        const numSum = effNum[i00] + effNum[i10] + effNum[i11] + effNum[i01];
-        const shrunkEff = numSum / (denSum + 2.2);
+        // Determine local efficiency tone at this cell center (empirical Bayes shrunk on cell average)
+        const avgDen = (effDen[i00] + effDen[i10] + effDen[i11] + effDen[i01]) * 0.25;
+        const avgNum = (effNum[i00] + effNum[i10] + effNum[i11] + effNum[i01]) * 0.25;
+        const shrunkEff = avgNum / (avgDen + 2.2);
         const tone = metric === 'volume'
           ? lIdx >= 1
             ? 'hot'
@@ -321,7 +332,8 @@ export function generateEfficiencyContours(
  */
 export function pickSpatialCallouts(
   hexbins: HexBin[],
-  metric: ShotMetric
+  metric: ShotMetric,
+  baseline: LeagueBaseline = DEFAULT_LEAGUE_BASELINE
 ): SpatialCallout[] {
   if (metric === 'volume' || hexbins.length < 4) return [];
 
@@ -329,6 +341,7 @@ export function pickSpatialCallouts(
   if (totalAtt < 15) return [];
 
   const minClusterAtt = totalAtt >= 80 ? 6 : totalAtt >= 35 ? 4 : 3;
+  const ppsCenter = getPpsColorCenter(baseline);
 
   // Group immediate neighboring hexes (within 11.5 SVG units) to get stable cluster stats
   const clusters = hexbins
@@ -355,7 +368,7 @@ export function pickSpatialCallouts(
       const pct = att > 0 ? (made / att) * 100 : 0;
       const pps = att > 0 ? pts / att : 0;
       const basePct = att > 0 ? basePctSum / att : 45;
-      const basePps = att > 0 ? basePpsSum / att : 1.0;
+      const basePps = att > 0 ? basePpsSum / att : ppsCenter;
       const relPct = pct - basePct;
       const relPps = pps - basePps;
       const shrink = att / (att + 4.5);
@@ -368,8 +381,8 @@ export function pickSpatialCallouts(
         pps,
         relPct,
         relPps,
-        hotScore: (metric === 'pps' ? (pps - 1.0) * 28 : relPct) * volWeight * shrink,
-        coldScore: (metric === 'pps' ? (1.0 - pps) * 28 : -relPct) * volWeight * shrink,
+        hotScore: (metric === 'pps' ? (pps - ppsCenter) * 28 : relPct) * volWeight * shrink,
+        coldScore: (metric === 'pps' ? (ppsCenter - pps) * 28 : -relPct) * volWeight * shrink,
       };
     })
     .filter((c) => c.att >= minClusterAtt);
@@ -380,7 +393,7 @@ export function pickSpatialCallouts(
 
   // 1) Best hot spot
   const bestHot = [...clusters]
-    .filter((c) => (metric === 'pps' ? c.pps >= 1.12 : c.relPct >= 3.0))
+    .filter((c) => (metric === 'pps' ? c.pps >= ppsCenter + 0.12 : c.relPct >= 3.0))
     .sort((a, b) => b.hotScore - a.hotScore)[0];
 
   const placePill = (
@@ -417,7 +430,10 @@ export function pickSpatialCallouts(
 
   if (bestHot) {
     const [pillX, pillY] = placePill(bestHot.cx, bestHot.cy);
-    const signPct = `${bestHot.relPct >= 0 ? '+' : ''}${bestHot.relPct.toFixed(1)}%`;
+    const label =
+      metric === 'pps'
+        ? `${bestHot.pps.toFixed(2)} PPS · ${bestHot.made}-${bestHot.att}`
+        : `${formatSignedPct(bestHot.relPct, 1)} · ${bestHot.made}-${bestHot.att}`;
     result.push({
       id: 'callout-hot',
       kind: 'hot',
@@ -426,14 +442,14 @@ export function pickSpatialCallouts(
       pillX,
       pillY,
       dotColor: '#ef4444',
-      text: `${signPct} · ${bestHot.pps.toFixed(2)} PPS`,
+      text: label,
     });
   }
 
   // 2) Coldest contrast spot (well separated from hot spot)
   const bestCold = [...clusters]
     .filter((c) => {
-      const isCold = metric === 'pps' ? c.pps <= 0.88 : c.relPct <= -3.5;
+      const isCold = metric === 'pps' ? c.pps <= ppsCenter - 0.12 : c.relPct <= -3.5;
       if (!isCold) return false;
       if (bestHot && Math.hypot(c.cx - bestHot.cx, c.cy - bestHot.cy) < 30) {
         return false;
@@ -444,7 +460,10 @@ export function pickSpatialCallouts(
 
   if (bestCold) {
     const [pillX, pillY] = placePill(bestCold.cx, bestCold.cy, result[0]);
-    const signPct = `${bestCold.relPct >= 0 ? '+' : ''}${bestCold.relPct.toFixed(1)}%`;
+    const label =
+      metric === 'pps'
+        ? `${bestCold.pps.toFixed(2)} PPS · ${bestCold.made}-${bestCold.att}`
+        : `${formatSignedPct(bestCold.relPct, 1)} · ${bestCold.made}-${bestCold.att}`;
     result.push({
       id: 'callout-cold',
       kind: 'cold',
@@ -453,7 +472,7 @@ export function pickSpatialCallouts(
       pillX,
       pillY,
       dotColor: '#38bdf8',
-      text: `${signPct} · ${bestCold.pps.toFixed(2)} PPS`,
+      text: label,
     });
   }
 

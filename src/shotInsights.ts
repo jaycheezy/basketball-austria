@@ -5,6 +5,7 @@ import {
   formatBaselineShortName,
   formatSignedNumber,
   formatSignedPct,
+  getPpsColorCenter,
   type LeagueBaseline,
   type NormalizedShot,
   type ShotEfficiencySummary,
@@ -41,16 +42,69 @@ interface MacroRegion {
   sharePct: number;
 }
 
-function formatSubject(name?: string): { subject: string; possessive: string } {
+const NAME_SUFFIXES = new Set(['jr', 'jr.', 'sr', 'sr.', 'ii', 'iii', 'iv', 'v']);
+
+function formatSubject(
+  name?: string,
+  kind: 'player' | 'team' = 'player'
+): { subject: string; possessive: string } {
   if (!name || !name.trim()) {
-    return { subject: 'This player', possessive: 'Their' };
+    return kind === 'team'
+      ? { subject: 'This team', possessive: 'Its' }
+      : { subject: 'This player', possessive: 'Their' };
   }
   const clean = name.trim();
+  if (kind === 'team') {
+    const possessive =
+      clean.endsWith('s') || clean.endsWith('z') ? `${clean}'` : `${clean}'s`;
+    return { subject: clean, possessive };
+  }
   const parts = clean.split(/\s+/);
-  // Use last name for cleaner sports-writing voice when full name is provided (e.g., "Aron Stazic" -> "Stazic")
-  const short = parts.length >= 2 ? parts[parts.length - 1] : clean;
+  // Use last name for cleaner sports-writing voice while ignoring generational suffixes (e.g., "Jr.", "III")
+  let short = clean;
+  if (parts.length >= 2) {
+    const last = parts[parts.length - 1];
+    short =
+      parts.length >= 3 && NAME_SUFFIXES.has(last.toLowerCase())
+        ? parts[parts.length - 2]
+        : last;
+  }
   const possessive = short.endsWith('s') || short.endsWith('z') ? `${short}'` : `${short}'s`;
   return { subject: short, possessive };
+}
+
+function formatModeColorHint(
+  mode: 'dots' | 'zones' | 'hex' | 'heat',
+  metric: ShotMetric,
+  compName: string,
+  baseline: LeagueBaseline,
+  isTeam = false
+): string {
+  if (mode === 'dots') {
+    return isTeam
+      ? '● Made · × Missed · Switch to Hex+Contour or Zones for efficiency'
+      : '● Made · × Missed · Tap any marker for play details';
+  }
+  if (metric === 'pps') {
+    const center = getPpsColorCenter(baseline);
+    const highMark = (center + 0.15).toFixed(2);
+    const lowMark = Math.max(0, center - 0.15).toFixed(2);
+    return `Red = >${highMark} PPS · Blue = <${lowMark} PPS · ${compName} ${baseline.overallPps.toFixed(2)}`;
+  }
+  if (metric === 'volume') {
+    const ptsLabel = isTeam ? 'most team points' : 'most points scored';
+    if (mode === 'hex') return `Brighter gold/red = ${ptsLabel} · Bigger hex = more attempts`;
+    if (mode === 'heat') return 'Brighter gold/yellow = highest scoring density';
+    return `Brighter gold/red = ${ptsLabel}`;
+  }
+  // vsAvg
+  if (mode === 'hex') {
+    return `Red = beats ${compName} · Blue = trails · Bigger hex = ${isTeam ? 'higher volume' : 'more shots'}`;
+  }
+  if (mode === 'heat') {
+    return `Red = beats ${compName} · Blue = trails · Stronger glow = higher density`;
+  }
+  return `Red = beats ${compName} · Blue = trails · Stronger fill = higher volume`;
 }
 
 function computeMacroRegions(
@@ -230,6 +284,7 @@ export function generateShotInsights(params: {
   metric: ShotMetric;
   mode: 'dots' | 'zones' | 'hex' | 'heat';
   subjectName?: string;
+  subjectKind?: 'player' | 'team';
   leagueLabel?: string;
 }): ShotInsightReport {
   const {
@@ -240,15 +295,20 @@ export function generateShotInsights(params: {
     metric,
     mode,
     subjectName,
+    subjectKind = 'player',
     leagueLabel,
   } = params;
 
+  const isTeam = subjectKind === 'team';
   const compName = formatBaselineShortName(baseline, leagueLabel);
-  const { subject } = formatSubject(subjectName);
-  const archetype = classifyArchetype(summary, baseline);
+  const { subject } = formatSubject(subjectName, subjectKind);
+  const archetype = isTeam
+    ? classifyTeamArchetype(summary, baseline)
+    : classifyArchetype(summary, baseline);
   const bias = computeDirectionalBias(shots);
   const macros = computeMacroRegions(zoneStats, summary.attempts);
   const activeZones = zoneStats.filter((z) => z.attempts > 0);
+  const ppsCenter = getPpsColorCenter(baseline);
 
   const minZoneAtt =
     summary.attempts >= 80
@@ -303,6 +363,10 @@ export function generateShotInsights(params: {
     text: describeTendency(summary, baseline, bias, compName),
   };
 
+  const identityClause = isTeam
+    ? `${subject} runs ${archetype.phrase}`
+    : `${subject} is ${archetype.phrase}`;
+
   // --- DOTS VIEW ---
   if (mode === 'dots') {
     const topVol = [...activeZones].sort(
@@ -313,7 +377,7 @@ export function generateShotInsights(params: {
         (z) =>
           z.zone.id !== topVol?.zone.id &&
           z.relPct <= -4 &&
-          z.pct < (z.zone.isThree ? 34 : 48)
+          z.pct < z.baselinePct - 4
       )
       .sort((a, b) => a.relPct * Math.sqrt(a.attempts) - b.relPct * Math.sqrt(b.attempts))[0];
 
@@ -335,9 +399,9 @@ export function generateShotInsights(params: {
 
     return {
       viewTitle: 'SHOT SELECTION SUMMARY',
-      colorKeyHint: '● Made · × Missed · Tap any marker for play details',
+      colorKeyHint: formatModeColorHint(mode, metric, compName, baseline, false),
       archetype: archetype.badge,
-      headline: `${subject} is ${archetype.phrase}, shooting ${summary.made}-${summary.attempts} (${summary.fgPct.toFixed(1)}% FG, ${summary.efgPct.toFixed(1)}% eFG%) across ${summary.attempts} attempts.`,
+      headline: `${identityClause}, shooting ${summary.made}-${summary.attempts} (${summary.fgPct.toFixed(1)}% FG, ${summary.efgPct.toFixed(1)}% eFG%) across ${summary.attempts} attempts.`,
       bullets,
     };
   }
@@ -346,10 +410,10 @@ export function generateShotInsights(params: {
   if (metric === 'vsAvg') {
     const overallStatus =
       summary.pointsOverExpected >= 4
-        ? `outperforms ${compName} by ${formatSignedNumber(summary.pointsOverExpected, 1)} points over expected (${summary.efgPct.toFixed(1)}% eFG%)`
+        ? `outperforms ${compName} expectations by ${formatSignedNumber(summary.pointsOverExpected, 1)} pts (${summary.efgPct.toFixed(1)}% eFG%)`
         : summary.pointsOverExpected <= -4
-        ? `trails ${compName} by ${Math.abs(summary.pointsOverExpected).toFixed(1)} points below expected (${summary.efgPct.toFixed(1)}% eFG%)`
-        : `shoots close to ${compName} (${formatSignedNumber(summary.pointsOverExpected, 1)} pts vs expected, ${summary.efgPct.toFixed(1)}% eFG%)`;
+        ? `trails ${compName} expectations by ${Math.abs(summary.pointsOverExpected).toFixed(1)} pts (${summary.efgPct.toFixed(1)}% eFG%)`
+        : `converts close to ${compName} expectations (${formatSignedNumber(summary.pointsOverExpected, 1)} pts vs exp, ${summary.efgPct.toFixed(1)}% eFG%)`;
 
     const shotQualityNote =
       summary.xPps >= baseline.overallPps + 0.035
@@ -368,6 +432,8 @@ export function generateShotInsights(params: {
       .sort((a, b) => a.relPct * Math.sqrt(a.attempts) - b.relPct * Math.sqrt(b.attempts));
 
     let strengthText: string;
+    let strengthKind: ShotInsightBullet['kind'] = 'strength';
+    let strengthLabel = 'Strength';
     if (hotZones.length >= 2) {
       const a = hotZones[0];
       const b = hotZones[1];
@@ -379,11 +445,20 @@ export function generateShotInsights(params: {
       const bestMacro = [macros.paint, macros.three, macros.mid]
         .filter((m) => m.attempts >= 5)
         .sort((a, b) => b.relPct - a.relPct)[0];
-      strengthText = bestMacro
-        ? bestMacro.relPct >= 0
-          ? `Steadiest relative efficiency comes from ${bestMacro.label} (${bestMacro.pct.toFixed(1)}% FG, ${formatSignedPct(bestMacro.relPct, 1)} vs ${compName} on ${bestMacro.attempts} FGA).`
-          : `Holds closest to ${compName} in ${bestMacro.label} (${bestMacro.pct.toFixed(1)}% FG, ${formatSignedPct(bestMacro.relPct, 1)}).`
-        : `Not enough volume in any single zone to establish a clear edge yet.`;
+      if (bestMacro) {
+        if (bestMacro.relPct < 0) {
+          strengthKind = 'note';
+          strengthLabel = 'Steadiest Area';
+        }
+        strengthText =
+          bestMacro.relPct >= 0
+            ? `Steadiest relative efficiency comes from ${bestMacro.label} (${bestMacro.pct.toFixed(1)}% FG, ${formatSignedPct(bestMacro.relPct, 1)} vs ${compName} on ${bestMacro.attempts} FGA).`
+            : `Holds closest to ${compName} in ${bestMacro.label} (${bestMacro.pct.toFixed(1)}% FG, ${formatSignedPct(bestMacro.relPct, 1)}).`;
+      } else {
+        strengthKind = 'note';
+        strengthLabel = 'Balanced Profile';
+        strengthText = 'Not enough volume in any single zone to establish a clear edge yet.';
+      }
     }
 
     let weaknessText: string;
@@ -402,6 +477,10 @@ export function generateShotInsights(params: {
         .sort((a, b) => a.relPct - b.relPct)[0];
       if (worstMacro && worstMacro.relPct <= -3) {
         weaknessText = `Cools off overall from ${worstMacro.label} (${worstMacro.pct.toFixed(1)}% FG, ${formatSignedPct(worstMacro.relPct, 1)} vs ${compName} on ${worstMacro.attempts} FGA).`;
+      } else if (qualifiedZones.length === 0) {
+        weaknessLabel = 'Spread Volume';
+        weaknessKind = 'note';
+        weaknessText = 'Attempts are spread across zones — no single spot has enough volume yet to isolate a cold pocket.';
       } else {
         weaknessLabel = 'No Major Leaks';
         weaknessKind = 'note';
@@ -411,12 +490,12 @@ export function generateShotInsights(params: {
 
     return {
       viewTitle: 'VS AVG SCOUTING READ',
-      colorKeyHint: `Red = beats ${compName} · Blue = trails · Bigger hex = more shots`,
+      colorKeyHint: formatModeColorHint(mode, metric, compName, baseline, isTeam),
       archetype: archetype.badge,
-      headline: `${subject} is ${archetype.phrase} who ${overallStatus}, ${shotQualityNote}.`,
+      headline: `${identityClause} ${isTeam ? 'that' : 'who'} ${overallStatus}, ${shotQualityNote}.`,
       bullets: [
         tendencyBullet,
-        { kind: 'strength', label: 'Strength', text: strengthText },
+        { kind: strengthKind, label: strengthLabel, text: strengthText },
         { kind: weaknessKind, label: weaknessLabel, text: weaknessText },
       ],
     };
@@ -436,15 +515,28 @@ export function generateShotInsights(params: {
         ? 'slightly below-baseline'
         : 'on-par';
 
+    const highPpsCutoff = ppsCenter + 0.08;
+    const lowPpsCutoff = ppsCenter - 0.12;
+
     const topPpsZones = [...qualifiedZones]
-      .filter((z) => z.pps >= 1.08)
-      .sort((a, b) => (b.pps - 0.95) * Math.sqrt(b.attempts) - (a.pps - 0.95) * Math.sqrt(a.attempts));
+      .filter((z) => z.pps >= highPpsCutoff)
+      .sort(
+        (a, b) =>
+          (b.pps - ppsCenter) * Math.sqrt(b.attempts) -
+          (a.pps - ppsCenter) * Math.sqrt(a.attempts)
+      );
 
     const lowPpsZones = [...qualifiedZones]
-      .filter((z) => z.pps <= 0.88)
-      .sort((a, b) => (a.pps - 0.95) * Math.sqrt(a.attempts) - (b.pps - 0.95) * Math.sqrt(b.attempts));
+      .filter((z) => z.pps <= lowPpsCutoff)
+      .sort(
+        (a, b) =>
+          (a.pps - ppsCenter) * Math.sqrt(a.attempts) -
+          (b.pps - ppsCenter) * Math.sqrt(b.attempts)
+      );
 
     let strengthText: string;
+    let strengthKind: ShotInsightBullet['kind'] = 'strength';
+    let strengthLabel = 'Best Return';
     if (topPpsZones.length >= 2) {
       const a = topPpsZones[0];
       const b = topPpsZones[1];
@@ -456,9 +548,17 @@ export function generateShotInsights(params: {
       const bestMacro = [macros.paint, macros.three, macros.mid]
         .filter((m) => m.attempts >= 5)
         .sort((a, b) => b.pps - a.pps)[0];
-      strengthText = bestMacro
-        ? `Best point return comes from ${bestMacro.label} at ${bestMacro.pps.toFixed(2)} PPS (${bestMacro.points} PTS on ${bestMacro.attempts} FGA).`
-        : `Returns ${summary.pps.toFixed(2)} PPS evenly across shot zones.`;
+      if (bestMacro && bestMacro.points > 0) {
+        if (bestMacro.pps < ppsCenter - 0.05) {
+          strengthKind = 'note';
+          strengthLabel = 'Highest Return';
+        }
+        strengthText = `Best point return comes from ${bestMacro.label} at ${bestMacro.pps.toFixed(2)} PPS (${bestMacro.points} PTS on ${bestMacro.attempts} FGA).`;
+      } else {
+        strengthKind = 'note';
+        strengthLabel = 'Return';
+        strengthText = `Averages ${summary.pps.toFixed(2)} PPS across ${summary.attempts} tracked attempts.`;
+      }
     }
 
     let weaknessText: string;
@@ -475,8 +575,12 @@ export function generateShotInsights(params: {
       const worstMacro = [macros.paint, macros.three, macros.mid]
         .filter((m) => m.attempts >= 5)
         .sort((a, b) => a.pps - b.pps)[0];
-      if (worstMacro && worstMacro.pps < 0.95) {
+      if (worstMacro && worstMacro.pps < ppsCenter - 0.05) {
         weaknessText = `Shot value dips in ${worstMacro.label} (${worstMacro.pps.toFixed(2)} PPS on ${worstMacro.attempts} FGA).`;
+      } else if (qualifiedZones.length === 0) {
+        weaknessLabel = 'Spread Volume';
+        weaknessKind = 'note';
+        weaknessText = 'Attempts are spread across zones — no single spot has enough volume yet to separate low-return areas.';
       } else {
         weaknessLabel = 'Strong Shot Value';
         weaknessKind = 'note';
@@ -486,12 +590,12 @@ export function generateShotInsights(params: {
 
     return {
       viewTitle: 'POINTS PER SHOT READ',
-      colorKeyHint: `Red = >1.15 PPS (high value) · Blue = <0.85 PPS · ${compName} ${baseline.overallPps.toFixed(2)}`,
+      colorKeyHint: formatModeColorHint(mode, metric, compName, baseline, isTeam),
       archetype: archetype.badge,
       headline: `${subject} averages ${summary.pps.toFixed(2)} points per FGA — a ${ppsRating} return compared to the ${baseline.overallPps.toFixed(2)} ${compName} (3PTs count 1.5× here).`,
       bullets: [
         tendencyBullet,
-        { kind: 'strength', label: 'Best Return', text: strengthText },
+        { kind: strengthKind, label: strengthLabel, text: strengthText },
         { kind: weaknessKind, label: weaknessLabel, text: weaknessText },
       ],
     };
@@ -509,9 +613,15 @@ export function generateShotInsights(params: {
   const top2Share = top2 ? Math.round((top2.points / totalPts) * 100) : 0;
 
   let strengthText: string;
-  if (top1 && top2 && top2.points > 0) {
+  let strengthKind: ShotInsightBullet['kind'] = 'strength';
+  let strengthLabel = 'Go-To Scoring';
+  if (summary.points === 0) {
+    strengthKind = 'note';
+    strengthLabel = 'Scoring';
+    strengthText = `No field-goal points recorded yet across ${summary.attempts} tracked attempts.`;
+  } else if (top1 && top2 && top2.points > 0) {
     strengthText = `Primary scoring engine is ${zoneNameLower(top1)} (${top1.points} PTS · ${top1Share}% of FG scoring), followed by ${zoneNameLower(top2)} (${top2.points} PTS · ${top2Share}%).`;
-  } else if (top1) {
+  } else if (top1 && top1.points > 0) {
     strengthText = `Scoring is heavily concentrated in ${zoneNameLower(top1)} (${top1.points} PTS on ${top1.made}-${top1.attempts} FG).`;
   } else {
     strengthText = `Generated ${summary.points} total field-goal points across ${summary.attempts} attempts.`;
@@ -519,7 +629,7 @@ export function generateShotInsights(params: {
 
   // In Scoring view, highlight either high-volume/low-return drain OR ignored court region
   const lowReturnVolume = [...qualifiedZones]
-    .filter((z) => z.pps <= 0.78 && z.attempts >= minZoneAtt + 1)
+    .filter((z) => z.pps <= ppsCenter - 0.22 && z.attempts >= minZoneAtt + 1)
     .sort((a, b) => b.attempts - a.attempts)[0];
 
   let watchLabel = 'Underused Area';
@@ -538,18 +648,20 @@ export function generateShotInsights(params: {
   }
 
   const concentrationPhrase =
-    top1Share + top2Share >= 58
-      ? `concentrates ${top1Share + top2Share}% of field-goal scoring into just two hot spots`
-      : `spreads ${summary.points} field-goal points broadly across ${activeZones.filter((z) => z.points > 0).length} court zones`;
+    summary.points === 0
+      ? `has 0 FG points on 0-${summary.attempts} shooting`
+      : top1Share + top2Share >= 58
+      ? `concentrates ${top1Share + top2Share}% of field-goal scoring into just two hot spots (${summary.points} FG PTS on ${summary.made}-${summary.attempts} shooting)`
+      : `spreads ${summary.points} field-goal points broadly across ${activeZones.filter((z) => z.points > 0).length} court zones (${summary.made}-${summary.attempts} shooting)`;
 
   return {
     viewTitle: 'SCORING VOLUME READ',
-    colorKeyHint: 'Brighter gold/red = most points scored · Bigger hex = more attempts',
+    colorKeyHint: formatModeColorHint(mode, metric, compName, baseline, isTeam),
     archetype: archetype.badge,
-    headline: `${subject} ${concentrationPhrase} (${summary.points} FG PTS on ${summary.made}-${summary.attempts} shooting).`,
+    headline: `${subject} ${concentrationPhrase}.`,
     bullets: [
       tendencyBullet,
-      { kind: 'strength', label: 'Go-To Scoring', text: strengthText },
+      { kind: strengthKind, label: strengthLabel, text: strengthText },
       { kind: watchKind, label: watchLabel, text: watchText },
     ],
   };
@@ -798,6 +910,8 @@ export function generateTeamShotInsights(params: {
   let strengthBullet: ShotInsightBullet;
   let weaknessBullet: ShotInsightBullet;
 
+  const ppsCenter = getPpsColorCenter(baseline);
+
   if (mode === 'dots') {
     const topZone = [...activeZones].sort(
       (a, b) => b.points - a.points || b.attempts - a.attempts
@@ -807,25 +921,39 @@ export function generateTeamShotInsights(params: {
         (z) =>
           z.zone.id !== topZone?.zone.id &&
           z.relPct <= -3 &&
-          z.pct < (z.zone.isThree ? 34 : 48)
+          z.pct < z.baselinePct - 3
       )
       .sort((a, b) => a.relPct * Math.sqrt(a.attempts) - b.relPct * Math.sqrt(b.attempts))[0];
 
     viewTitle = 'TEAM SHOT SELECTION READ';
-    colorKeyHint = '● Made · × Missed · Switch to Hex+Contour or Zones for efficiency';
+    colorKeyHint = formatModeColorHint(mode, metric, compName, baseline, true);
     headline = `${teamName} runs ${archetype.phrase}, converting ${summary.made}-${summary.attempts} (${summary.fgPct.toFixed(1)}% FG, ${summary.efgPct.toFixed(1)}% eFG%).`;
-    strengthBullet = {
-      kind: 'strength',
-      label: 'Top Spot',
-      text: topZone
-        ? `Highest volume and scoring comes from ${zoneNameLower(topZone)} (${topZone.made}-${topZone.attempts}, ${topZone.pct.toFixed(0)}% FG for ${topZone.points} PTS).`
-        : 'Balanced shot conversion across the half-court.',
-    };
+    strengthBullet =
+      topZone && topZone.points > 0
+        ? {
+            kind: 'strength',
+            label: 'Top Spot',
+            text: `Highest volume and scoring comes from ${zoneNameLower(topZone)} (${topZone.made}-${topZone.attempts}, ${topZone.pct.toFixed(0)}% FG for ${topZone.points} PTS).`,
+          }
+        : {
+            kind: 'note',
+            label: 'Scoring',
+            text:
+              summary.points === 0
+                ? `No field-goal points recorded yet across ${summary.attempts} tracked attempts.`
+                : 'Balanced shot conversion across the half-court.',
+          };
     weaknessBullet = coldZone
       ? {
           kind: 'weakness',
           label: 'Cold Spot',
           text: `Struggles most in ${zoneNameLower(coldZone)} (${coldZone.made}-${coldZone.attempts}, ${coldZone.pct.toFixed(0)}% FG).`,
+        }
+      : qualifiedZones.length === 0
+      ? {
+          kind: 'note',
+          label: 'Spread Volume',
+          text: `Attempts are spread across zones — no single spot has enough volume yet to isolate a cold pocket.`,
         }
       : {
           kind: 'note',
@@ -835,10 +963,10 @@ export function generateTeamShotInsights(params: {
   } else if (metric === 'vsAvg') {
     const status =
       summary.pointsOverExpected >= 10
-        ? `beats ${compName} by ${formatSignedNumber(summary.pointsOverExpected, 1)} pts over expected (${summary.efgPct.toFixed(1)}% eFG%)`
+        ? `beats ${compName} expectations by ${formatSignedNumber(summary.pointsOverExpected, 1)} pts (${summary.efgPct.toFixed(1)}% eFG%)`
         : summary.pointsOverExpected <= -10
-        ? `trails ${compName} by ${Math.abs(summary.pointsOverExpected).toFixed(1)} pts below expected (${summary.efgPct.toFixed(1)}% eFG%)`
-        : `converts right around ${compName} (${formatSignedNumber(summary.pointsOverExpected, 1)} pts vs expected, ${summary.efgPct.toFixed(1)}% eFG%)`;
+        ? `trails ${compName} expectations by ${Math.abs(summary.pointsOverExpected).toFixed(1)} pts (${summary.efgPct.toFixed(1)}% eFG%)`
+        : `converts right around ${compName} expectations (${formatSignedNumber(summary.pointsOverExpected, 1)} pts vs exp, ${summary.efgPct.toFixed(1)}% eFG%)`;
 
     const quality =
       summary.xPps >= baseline.overallPps + 0.025
@@ -855,7 +983,7 @@ export function generateTeamShotInsights(params: {
       .sort((a, b) => a.relPct * Math.sqrt(a.attempts) - b.relPct * Math.sqrt(b.attempts));
 
     viewTitle = 'TEAM VS AVG SCOUTING READ';
-    colorKeyHint = `Red = beats ${compName} · Blue = trails · Bigger hex = higher volume`;
+    colorKeyHint = formatModeColorHint(mode, metric, compName, baseline, true);
     headline = `${teamName} runs ${archetype.phrase} that ${status}, ${quality}.`;
 
     if (hot.length >= 2) {
@@ -898,11 +1026,26 @@ export function generateTeamShotInsights(params: {
         text: `Primary offensive drag is ${zoneNameLower(cold[0])} at ${cold[0].made}-${cold[0].attempts} (${cold[0].pct.toFixed(0)}% FG, ${formatSignedPct(cold[0].relPct, 1)} vs ${compName}).`,
       };
     } else {
-      weaknessBullet = {
-        kind: 'note',
-        label: 'No Major Leaks',
-        text: `Consistent across the floor — no high-volume zone dips meaningfully below ${compName}.`,
-      };
+      const worstMacro = [...qualifiedMacros].sort((a, b) => a.relPct - b.relPct)[0];
+      if (worstMacro && worstMacro.relPct <= -2.5) {
+        weaknessBullet = {
+          kind: 'weakness',
+          label: 'Team Weakness',
+          text: `Trails ${compName} overall from ${worstMacro.label} (${worstMacro.pct.toFixed(1)}% FG, ${formatSignedPct(worstMacro.relPct, 1)} on ${worstMacro.attempts} FGA).`,
+        };
+      } else if (qualifiedZones.length === 0) {
+        weaknessBullet = {
+          kind: 'note',
+          label: 'Spread Volume',
+          text: 'Attempts are spread across zones — no single area has enough volume yet to isolate a cold pocket.',
+        };
+      } else {
+        weaknessBullet = {
+          kind: 'note',
+          label: 'No Major Leaks',
+          text: `Consistent across the floor — no high-volume zone dips meaningfully below ${compName}.`,
+        };
+      }
     }
   } else if (metric === 'pps') {
     const ppsDiff = summary.pps - baseline.overallPps;
@@ -917,15 +1060,26 @@ export function generateTeamShotInsights(params: {
         ? 'a slightly below-baseline'
         : 'an on-par';
 
+    const highCutoff = ppsCenter + 0.08;
+    const lowCutoff = ppsCenter - 0.1;
+
     const best = [...qualifiedZones]
-      .filter((z) => z.pps >= 1.08)
-      .sort((a, b) => (b.pps - 0.95) * Math.sqrt(b.attempts) - (a.pps - 0.95) * Math.sqrt(a.attempts));
+      .filter((z) => z.pps >= highCutoff)
+      .sort(
+        (a, b) =>
+          (b.pps - ppsCenter) * Math.sqrt(b.attempts) -
+          (a.pps - ppsCenter) * Math.sqrt(a.attempts)
+      );
     const worst = [...qualifiedZones]
-      .filter((z) => z.pps <= 0.9)
-      .sort((a, b) => (a.pps - 0.95) * Math.sqrt(a.attempts) - (b.pps - 0.95) * Math.sqrt(b.attempts));
+      .filter((z) => z.pps <= lowCutoff)
+      .sort(
+        (a, b) =>
+          (a.pps - ppsCenter) * Math.sqrt(a.attempts) -
+          (b.pps - ppsCenter) * Math.sqrt(b.attempts)
+      );
 
     viewTitle = 'TEAM POINTS PER SHOT READ';
-    colorKeyHint = `Red = >1.15 PPS (high value) · Blue = <0.85 PPS · ${compName} ${baseline.overallPps.toFixed(2)}`;
+    colorKeyHint = formatModeColorHint(mode, metric, compName, baseline, true);
     headline = `${teamName} averages ${summary.pps.toFixed(2)} points per FGA — ${rating} return vs the ${baseline.overallPps.toFixed(2)} ${compName} (3PTs count 1.5×).`;
 
     if (best.length >= 2) {
@@ -942,17 +1096,21 @@ export function generateTeamShotInsights(params: {
       };
     } else {
       const topM = [...qualifiedMacros].sort((a, b) => b.pps - a.pps)[0];
-      strengthBullet = topM
-        ? {
-            kind: 'strength',
-            label: 'Best Return',
-            text: `Best overall return comes from ${topM.label} at ${topM.pps.toFixed(2)} PPS across ${topM.attempts} FGA.`,
-          }
-        : {
-            kind: 'note',
-            label: 'Even Return',
-            text: `Not enough volume in any single zone to separate top PPS spots yet.`,
-          };
+      strengthBullet =
+        topM && topM.points > 0
+          ? {
+              kind: topM.pps >= ppsCenter - 0.05 ? 'strength' : 'note',
+              label: topM.pps >= ppsCenter - 0.05 ? 'Best Return' : 'Highest Return',
+              text: `Best overall return comes from ${topM.label} at ${topM.pps.toFixed(2)} PPS across ${topM.attempts} FGA.`,
+            }
+          : {
+              kind: 'note',
+              label: 'Even Return',
+              text:
+                summary.points === 0
+                  ? `No field-goal points recorded yet across ${summary.attempts} tracked attempts.`
+                  : `Not enough volume in any single zone to separate top PPS spots yet.`,
+            };
     }
 
     if (worst.length >= 2) {
@@ -968,11 +1126,26 @@ export function generateTeamShotInsights(params: {
         text: `Lowest-value area is ${zoneNameLower(worst[0])} at ${worst[0].pps.toFixed(2)} PPS (${worst[0].made}-${worst[0].attempts}).`,
       };
     } else {
-      weaknessBullet = {
-        kind: 'note',
-        label: 'Strong Shot Value',
-        text: `Avoids low-return spots — produces solid points per FGA across every active court zone.`,
-      };
+      const worstM = [...qualifiedMacros].sort((a, b) => a.pps - b.pps)[0];
+      if (worstM && worstM.pps <= ppsCenter - 0.08) {
+        weaknessBullet = {
+          kind: 'weakness',
+          label: 'Low-Value Spots',
+          text: `Lowest overall return comes from ${worstM.label} at ${worstM.pps.toFixed(2)} PPS across ${worstM.attempts} FGA.`,
+        };
+      } else if (qualifiedZones.length === 0) {
+        weaknessBullet = {
+          kind: 'note',
+          label: 'Spread Volume',
+          text: 'Attempts are spread across zones — no single spot has enough volume yet to separate low-return areas.',
+        };
+      } else {
+        weaknessBullet = {
+          kind: 'note',
+          label: 'Strong Shot Value',
+          text: `Avoids low-return spots — produces solid points per FGA across every active court zone.`,
+        };
+      }
     }
   } else {
     // Scoring volume mode
@@ -986,21 +1159,31 @@ export function generateTeamShotInsights(params: {
     const share2 = t2 ? Math.round((t2.points / totalPts) * 100) : 0;
 
     const drain = [...qualifiedZones]
-      .filter((z) => z.pps <= 0.8 && z.attempts >= minZoneAtt + 4)
+      .filter((z) => z.pps <= ppsCenter - 0.2 && z.attempts >= minZoneAtt + 4)
       .sort((a, b) => b.attempts - a.attempts)[0];
 
     viewTitle = 'TEAM SCORING VOLUME READ';
-    colorKeyHint = 'Brighter gold/red = most team points · Bigger hex = more attempts';
-    headline = `${teamName} has scored ${summary.points.toLocaleString()} FG points (${summary.made}-${summary.attempts}), with ${share1 + share2}% coming from its top two court zones.`;
+    colorKeyHint = formatModeColorHint(mode, metric, compName, baseline, true);
+    headline =
+      summary.points === 0
+        ? `${teamName} has 0 FG points on 0-${summary.attempts} shooting in this tracked sample.`
+        : `${teamName} has scored ${summary.points.toLocaleString()} FG points (${summary.made}-${summary.attempts}), with ${share1 + share2}% coming from its top two court zones.`;
 
-    strengthBullet = {
-      kind: 'strength',
-      label: 'Go-To Scoring',
-      text:
-        t1 && t2
-          ? `Main scoring hub is ${zoneNameLower(t1)} (${t1.points} PTS · ${share1}% of FG scoring), backed by ${zoneNameLower(t2)} (${t2.points} PTS · ${share2}%).`
-          : `Lead scoring area is ${t1 ? zoneNameLower(t1) : 'the paint'} (${t1?.points ?? 0} PTS).`,
-    };
+    strengthBullet =
+      summary.points === 0
+        ? {
+            kind: 'note',
+            label: 'Scoring',
+            text: `No field-goal points recorded yet across ${summary.attempts} tracked attempts.`,
+          }
+        : {
+            kind: 'strength',
+            label: 'Go-To Scoring',
+            text:
+              t1 && t2 && t2.points > 0
+                ? `Main scoring hub is ${zoneNameLower(t1)} (${t1.points} PTS · ${share1}% of FG scoring), backed by ${zoneNameLower(t2)} (${t2.points} PTS · ${share2}%).`
+                : `Lead scoring area is ${t1 ? zoneNameLower(t1) : 'the paint'} (${t1?.points ?? 0} PTS).`,
+          };
 
     if (drain) {
       weaknessBullet = {
@@ -1047,9 +1230,12 @@ export function generateCompactPlayerNote(params: {
   baseline: LeagueBaseline;
   metric: ShotMetric;
   mode: 'dots' | 'zones' | 'hex' | 'heat';
+  leagueLabel?: string;
 }): { archetype: string; text: string } {
-  const { zoneStats, summary, baseline, metric, mode } = params;
+  const { zoneStats, summary, baseline, metric, mode, leagueLabel } = params;
   const archetype = classifyArchetype(summary, baseline).badge;
+  const compName = formatBaselineShortName(baseline, leagueLabel);
+  const ppsCenter = getPpsColorCenter(baseline);
 
   if (summary.attempts < 8) {
     return {
@@ -1082,11 +1268,19 @@ export function generateCompactPlayerNote(params: {
 
   if (metric === 'pps') {
     const best = [...qual]
-      .filter((z) => z.pps >= 1.1)
-      .sort((a, b) => (b.pps - 0.95) * Math.sqrt(b.attempts) - (a.pps - 0.95) * Math.sqrt(a.attempts))[0];
+      .filter((z) => z.pps >= ppsCenter + 0.1)
+      .sort(
+        (a, b) =>
+          (b.pps - ppsCenter) * Math.sqrt(b.attempts) -
+          (a.pps - ppsCenter) * Math.sqrt(a.attempts)
+      )[0];
     const worst = [...qual]
-      .filter((z) => z.pps <= 0.85)
-      .sort((a, b) => (a.pps - 0.95) * Math.sqrt(a.attempts) - (b.pps - 0.95) * Math.sqrt(b.attempts))[0];
+      .filter((z) => z.pps <= ppsCenter - 0.15)
+      .sort(
+        (a, b) =>
+          (a.pps - ppsCenter) * Math.sqrt(a.attempts) -
+          (b.pps - ppsCenter) * Math.sqrt(b.attempts)
+      )[0];
 
     if (best && worst) {
       return {
@@ -1129,17 +1323,17 @@ export function generateCompactPlayerNote(params: {
   if (hot) {
     return {
       archetype,
-      text: `Beats league avg in ${hot.zone.shortLabel} (${hot.pct.toFixed(0)}%, ${formatSignedPct(hot.relPct, 1)}) with no major cold spots.`,
+      text: `Beats ${compName} in ${hot.zone.shortLabel} (${hot.pct.toFixed(0)}%, ${formatSignedPct(hot.relPct, 1)}) with no major cold spots.`,
     };
   }
   if (cold) {
     return {
       archetype,
-      text: `Trails league avg in ${cold.zone.shortLabel} (${cold.pct.toFixed(0)}%, ${formatSignedPct(cold.relPct, 1)} on ${cold.attempts} FGA).`,
+      text: `Trails ${compName} in ${cold.zone.shortLabel} (${cold.pct.toFixed(0)}%, ${formatSignedPct(cold.relPct, 1)} on ${cold.attempts} FGA).`,
     };
   }
   return {
     archetype,
-    text: `Shoots close to league average across active zones (${formatSignedNumber(summary.pointsOverExpected, 1)} vs exp).`,
+    text: `Shoots close to ${compName} across active zones (${formatSignedNumber(summary.pointsOverExpected, 1)} vs exp).`,
   };
 }

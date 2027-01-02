@@ -5,22 +5,24 @@ export interface EdgeLeague {
   shortName: string;
   websiteId: string;
   seasonId?: string;
+  hasStandings?: boolean;
+  group: 'Pro & Cup' | 'Youth (Nachwuchs)';
 }
 
 export const EDGE_LEAGUES: EdgeLeague[] = [
-  { key: '260', slug: 'bsl', name: 'win2day Basketball Superliga', shortName: 'BSL', websiteId: '260' },
-  { key: '261', slug: 'bdsl', name: 'win2day Damen Superliga', shortName: 'BDSL', websiteId: '261' },
-  { key: '262', slug: 'b2l', name: 'Basketball Zweite Liga', shortName: 'B2L', websiteId: '262' },
-  { key: '263', slug: 'bd2l', name: 'Damen Zweite Liga', shortName: 'BD2L', websiteId: '263' },
-  { key: '265', slug: 'dnl', name: 'Damen National League', shortName: 'DNL', websiteId: '265', seasonId: '057a40a3-8a92-11f1-85cf-c169ebe51eff' },
-  { key: '267', slug: 'cup', name: 'Cup Herren', shortName: 'Cup', websiteId: '267' },
-  { key: '266', slug: 'damen-cup', name: 'Cup Damen', shortName: 'Damen Cup', websiteId: '266' },
-  { key: '264', slug: 'supercup', name: 'Supercup', shortName: 'Supercup', websiteId: '264' },
-  { key: '329', slug: 'rbb', name: 'Rollstuhl Bundesliga', shortName: 'RBB', websiteId: '329' },
-  { key: 'sl19', slug: 'sl19', name: 'SL19', shortName: 'SL19', websiteId: '236', seasonId: '1ed78108-8cbc-11f1-ae30-3dff869fae94' },
-  { key: 'sl19w', slug: 'sl19w', name: 'SL19 weiblich', shortName: 'SL19w', websiteId: '236', seasonId: '8fe863f9-8cbc-11f1-bb41-fb9daef400ae' },
-  { key: 'sl16', slug: 'sl16', name: 'SL16', shortName: 'SL16', websiteId: '236', seasonId: '25c55ee6-8cba-11f1-a02e-f7aacb9bd9f0' },
-  { key: 'sl16w', slug: 'sl16w', name: 'SL16 weiblich', shortName: 'SL16w', websiteId: '236', seasonId: '90455c99-8cbb-11f1-a355-152e9543e28e' },
+  { key: '260', slug: 'bsl', name: 'win2day Basketball Superliga', shortName: 'BSL', websiteId: '260', hasStandings: true, group: 'Pro & Cup' },
+  { key: '261', slug: 'bdsl', name: 'win2day Damen Superliga', shortName: 'BDSL', websiteId: '261', hasStandings: true, group: 'Pro & Cup' },
+  { key: '262', slug: 'b2l', name: 'Basketball Zweite Liga', shortName: 'B2L', websiteId: '262', hasStandings: true, group: 'Pro & Cup' },
+  { key: '263', slug: 'bd2l', name: 'Damen Zweite Liga', shortName: 'BD2L', websiteId: '263', hasStandings: true, group: 'Pro & Cup' },
+  { key: '265', slug: 'dnl', name: 'Damen National League', shortName: 'DNL', websiteId: '265', seasonId: '057a40a3-8a92-11f1-85cf-c169ebe51eff', hasStandings: true, group: 'Pro & Cup' },
+  { key: '267', slug: 'cup', name: 'Cup Herren', shortName: 'Cup', websiteId: '267', hasStandings: false, group: 'Pro & Cup' },
+  { key: '266', slug: 'damen-cup', name: 'Cup Damen', shortName: 'Damen Cup', websiteId: '266', hasStandings: false, group: 'Pro & Cup' },
+  { key: '264', slug: 'supercup', name: 'Supercup', shortName: 'Supercup', websiteId: '264', hasStandings: false, group: 'Pro & Cup' },
+  { key: '329', slug: 'rbb', name: 'Rollstuhl Bundesliga', shortName: 'RBB', websiteId: '329', hasStandings: true, group: 'Pro & Cup' },
+  { key: 'sl19', slug: 'sl19', name: 'SL19', shortName: 'SL19', websiteId: '236', seasonId: '1ed78108-8cbc-11f1-ae30-3dff869fae94', hasStandings: true, group: 'Youth (Nachwuchs)' },
+  { key: 'sl19w', slug: 'sl19w', name: 'SL19 weiblich', shortName: 'SL19w', websiteId: '236', seasonId: '8fe863f9-8cbc-11f1-bb41-fb9daef400ae', hasStandings: true, group: 'Youth (Nachwuchs)' },
+  { key: 'sl16', slug: 'sl16', name: 'SL16', shortName: 'SL16', websiteId: '236', seasonId: '25c55ee6-8cba-11f1-a02e-f7aacb9bd9f0', hasStandings: true, group: 'Youth (Nachwuchs)' },
+  { key: 'sl16w', slug: 'sl16w', name: 'SL16 weiblich', shortName: 'SL16w', websiteId: '236', seasonId: '90455c99-8cbb-11f1-a355-152e9543e28e', hasStandings: true, group: 'Youth (Nachwuchs)' },
 ];
 
 export const DEFAULT_EDGE_LEAGUE = EDGE_LEAGUES[0];
@@ -50,7 +52,7 @@ export function resolveEdgeLeague(param: string | null | undefined): EdgeLeague 
   );
 }
 
-async function decodeZlibBase64Url(token: string): Promise<Record<string, string> | null> {
+export async function decodeZlibBase64Url(token: string): Promise<Record<string, string> | null> {
   const idx = token.indexOf('~');
   if (idx < 0) return null;
   let b64 = token.slice(idx + 1).replace(/-/g, '+').replace(/_/g, '/');
@@ -344,6 +346,9 @@ export function parseFixtureStatus(status: FixtureStatusLike): {
     st === 'LIVE' ||
     st === 'STARTED' ||
     st === 'PLAYING' ||
+    st === 'WARM_UP' ||
+    st === 'ON_PITCH' ||
+    st === 'ABOUT_TO_START' ||
     st === 'Q1' ||
     st === 'Q2' ||
     st === 'Q3' ||
