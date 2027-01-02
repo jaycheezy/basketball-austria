@@ -6,6 +6,8 @@ import {
   formatDateTimeBadge,
   formatPlayerMetaParts,
   formatStatCategoryLabel,
+  formatStatHeaderCode,
+  formatStatHeaderName,
   formatTableStatValue,
   isGameFinished,
   isGameLive,
@@ -441,10 +443,19 @@ export function TeamDetailView({
               >
                 <h3 className="card-title" style={{ margin: 0 }}>
                   {msg('Team Leaders', 'Team-Leader')} ·{' '}
-                  {summary.featuredStatLeaders.card.header?.code === 'Punkte pro Spiel'
-                    ? msg('Scoring (PPG)', 'Punkte (PPG)')
-                    : summary.featuredStatLeaders.card.header?.code ||
-                      msg('Scoring', 'Punkte')}
+                  {(() => {
+                    const hdr = summary.featuredStatLeaders.card.header;
+                    if (!hdr) return msg('Scoring', 'Punkte');
+                    if (hdr.code === 'Punkte pro Spiel') {
+                      return msg('Scoring (PPG)', 'Punkte (PPG)');
+                    }
+                    const name = formatStatHeaderName(undefined, hdr.name, hdr.code);
+                    const code = formatStatHeaderCode(undefined, hdr.code, hdr.name);
+                    if (name && code && name.toLowerCase() !== code.toLowerCase()) {
+                      return `${name} (${code})`;
+                    }
+                    return name || code || msg('Scoring', 'Punkte');
+                  })()}
                 </h3>
                 <button
                   type="button"
@@ -872,10 +883,11 @@ export function TeamDetailView({
               <table className="box-table">
                 <thead>
                   <tr className="section-head">
-                    <th className="sticky-col">PLAYER</th>
+                    <th className="sticky-col">{msg('PLAYER', 'SPIELER')}</th>
                     {activeStatGroup.headers.map((h, idx) => (
                       <th
                         key={h.key}
+                        title={formatStatHeaderName(h.key, h.name, h.code)}
                         className={`sortable ${sortIdx === idx ? 'sorted' : ''}`}
                         onClick={() => {
                           if (sortIdx === idx) {
@@ -886,7 +898,7 @@ export function TeamDetailView({
                           }
                         }}
                       >
-                        {h.name}
+                        {formatStatHeaderCode(h.key, h.code, h.name)}
                         {sortIdx === idx ? (sortDir === 'desc' ? '↓' : '↑') : ''}
                       </th>
                     ))}

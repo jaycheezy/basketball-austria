@@ -370,13 +370,168 @@ export function formatTableStatValue(val: string | number | null | undefined): s
   return String(val);
 }
 
+const RAW_TRANSLATION_KEY_RE =
+  /^(?:BASKETBALL_[A-Z0-9_]+|[A-Z0-9_]+_(?:NAME|CODE|LABEL|TEXT))$/i;
+
+function isRawTranslationKey(raw?: string | null): boolean {
+  if (!raw) return false;
+  return RAW_TRANSLATION_KEY_RE.test(raw.trim());
+}
+
+interface StatKeyMeta {
+  code: string;
+  nameEn: string;
+  nameDe: string;
+}
+
+const STAT_KEY_META: Record<string, StatKeyMeta> = {
+  pointsPerGame: { code: 'PPG', nameEn: 'Points Per Game', nameDe: 'Punkte pro Spiel' },
+  pointsPerGameAverage: { code: 'PPG', nameEn: 'Points Per Game', nameDe: 'Punkte pro Spiel' },
+  reboundsPerGame: { code: 'RPG', nameEn: 'Rebounds Per Game', nameDe: 'Rebounds pro Spiel' },
+  assistsPerGame: { code: 'APG', nameEn: 'Assists Per Game', nameDe: 'Assists pro Spiel' },
+  stealsPerGame: { code: 'SPG', nameEn: 'Steals Per Game', nameDe: 'Steals pro Spiel' },
+  blocksPerGame: { code: 'BPG', nameEn: 'Blocks Per Game', nameDe: 'Blocks pro Spiel' },
+  turnoversPerGame: { code: 'TO/G', nameEn: 'Turnovers Per Game', nameDe: 'Ballverluste pro Spiel' },
+  minutesPerGame: { code: 'MPG', nameEn: 'Minutes Per Game', nameDe: 'Minuten pro Spiel' },
+  foulsPerGame: { code: 'FPG', nameEn: 'Fouls Per Game', nameDe: 'Fouls pro Spiel' },
+  efficiencyPerGame: { code: 'EFF/G', nameEn: 'Efficiency Per Game', nameDe: 'Effizienz pro Spiel' },
+  reboundsOffensivePerGame: { code: 'ORPG', nameEn: 'Off. Rebounds Per Game', nameDe: 'Off.-Rebounds pro Spiel' },
+  reboundsDefensivePerGame: { code: 'DRPG', nameEn: 'Def. Rebounds Per Game', nameDe: 'Def.-Rebounds pro Spiel' },
+  threePointsMadePerGame: { code: '3PM/G', nameEn: '3PT Made Per Game', nameDe: 'Dreier pro Spiel' },
+  pointsThreeMadePerGame: { code: '3PM/G', nameEn: '3PT Made Per Game', nameDe: 'Dreier pro Spiel' },
+  games: { code: 'GP', nameEn: 'Games Played', nameDe: 'Spiele' },
+  gamesPlayed: { code: 'GP', nameEn: 'Games Played', nameDe: 'Spiele' },
+  gamesStarted: { code: 'GS', nameEn: 'Games Started', nameDe: 'Starts' },
+  minutes: { code: 'MIN', nameEn: 'Minutes', nameDe: 'Minuten' },
+  minutesPlayed: { code: 'MIN', nameEn: 'Minutes', nameDe: 'Minuten' },
+  points: { code: 'PTS', nameEn: 'Points', nameDe: 'Punkte' },
+  rebounds: { code: 'REB', nameEn: 'Rebounds', nameDe: 'Rebounds' },
+  reboundsTotal: { code: 'REB', nameEn: 'Rebounds', nameDe: 'Rebounds' },
+  reboundsOffensive: { code: 'OREB', nameEn: 'Off. Rebounds', nameDe: 'Off.-Rebounds' },
+  reboundsDefensive: { code: 'DREB', nameEn: 'Def. Rebounds', nameDe: 'Def.-Rebounds' },
+  assists: { code: 'AST', nameEn: 'Assists', nameDe: 'Assists' },
+  steals: { code: 'STL', nameEn: 'Steals', nameDe: 'Steals' },
+  blocks: { code: 'BLK', nameEn: 'Blocks', nameDe: 'Blocks' },
+  blocksReceived: { code: 'BLKA', nameEn: 'Blocks Against', nameDe: 'Geblockte Würfe' },
+  turnovers: { code: 'TO', nameEn: 'Turnovers', nameDe: 'Ballverluste' },
+  fouls: { code: 'PF', nameEn: 'Personal Fouls', nameDe: 'Fouls' },
+  foulsPersonal: { code: 'PF', nameEn: 'Personal Fouls', nameDe: 'Fouls' },
+  foulsOn: { code: 'FD', nameEn: 'Fouls Drawn', nameDe: 'Gezogene Fouls' },
+  foulsDrawn: { code: 'FD', nameEn: 'Fouls Drawn', nameDe: 'Gezogene Fouls' },
+  efficiency: { code: 'EFF', nameEn: 'Efficiency', nameDe: 'Effizienz' },
+  plusMinus: { code: '+/-', nameEn: 'Plus/Minus', nameDe: 'Plus/Minus' },
+  plusMinusPoints: { code: '+/-', nameEn: 'Plus/Minus', nameDe: 'Plus/Minus' },
+  doubleDoubles: { code: 'DD', nameEn: 'Double-Doubles', nameDe: 'Double-Doubles' },
+  tripleDoubles: { code: 'TD', nameEn: 'Triple-Doubles', nameDe: 'Triple-Doubles' },
+  fieldGoals: { code: 'FG', nameEn: 'Field Goals', nameDe: 'Feldwürfe' },
+  fieldGoalsMade: { code: 'FGM', nameEn: 'FG Made', nameDe: 'Feldwurf-Treffer' },
+  fieldGoalsAttempted: { code: 'FGA', nameEn: 'FG Attempted', nameDe: 'Feldwurf-Versuche' },
+  fieldGoalsPercentage: { code: 'FG%', nameEn: 'FG %', nameDe: 'Wurfquote (FG%)' },
+  pointsTwo: { code: '2PT', nameEn: '2-Pointers', nameDe: 'Zweipunkter' },
+  pointsTwoMade: { code: '2PM', nameEn: '2PT Made', nameDe: '2PT Treffer' },
+  pointsTwoAttempted: { code: '2PA', nameEn: '2PT Attempted', nameDe: '2PT Versuche' },
+  pointsTwoPercentage: { code: '2P%', nameEn: '2PT %', nameDe: '2PT Quote' },
+  pointsThree: { code: '3PT', nameEn: '3-Pointers', nameDe: 'Dreipunkter' },
+  pointsThreeMade: { code: '3PM', nameEn: '3PT Made', nameDe: '3PT Treffer' },
+  pointsThreeAttempted: { code: '3PA', nameEn: '3PT Attempted', nameDe: '3PT Versuche' },
+  pointsThreePercentage: { code: '3P%', nameEn: '3PT %', nameDe: '3PT Quote' },
+  freeThrows: { code: 'FT', nameEn: 'Free Throws', nameDe: 'Freiwürfe' },
+  freeThrowsMade: { code: 'FTM', nameEn: 'FT Made', nameDe: 'FW Treffer' },
+  freeThrowsAttempted: { code: 'FTA', nameEn: 'FT Attempted', nameDe: 'FW Versuche' },
+  freeThrowsPercentage: { code: 'FT%', nameEn: 'FT %', nameDe: 'Freiwurfquote' },
+  trueShootingPercentage: { code: 'TS%', nameEn: 'True Shooting %', nameDe: 'True Shooting %' },
+  effectiveFieldGoalPercentage: { code: 'eFG%', nameEn: 'Effective FG %', nameDe: 'Effektive FG%' },
+  assistsTurnoverRatio: { code: 'AST/TO', nameEn: 'AST/TO Ratio', nameDe: 'AST/TO-Ratio' },
+  pointsInThePaint: { code: 'PIT', nameEn: 'Points in the Paint', nameDe: 'Punkte in der Zone' },
+  pointsFastBreak: { code: 'FB', nameEn: 'Fast Break Points', nameDe: 'Fastbreak-Punkte' },
+  pointsFromTurnover: { code: 'POT', nameEn: 'Points off Turnovers', nameDe: 'Punkte nach TO' },
+  pointsSecondChance: { code: '2ND', nameEn: 'Second Chance Points', nameDe: '2.-Chance-Punkte' },
+  pointsFromBench: { code: 'BENCH', nameEn: 'Bench Points', nameDe: 'Bankpunkte' },
+};
+
+const STAT_KEY_META_LOWER: Record<string, StatKeyMeta> = Object.fromEntries(
+  Object.entries(STAT_KEY_META).map(([k, v]) => [k.toLowerCase(), v])
+);
+
+function lookupStatMeta(
+  key?: string | null,
+  rawCode?: string | null,
+  rawName?: string | null
+): StatKeyMeta | null {
+  for (const candidate of [key, rawCode, rawName]) {
+    if (!candidate) continue;
+    const cleaned = candidate
+      .trim()
+      .replace(/^BASKETBALL_/i, '')
+      .replace(/_(?:NAME|CODE|LABEL|TEXT)$/i, '')
+      .toLowerCase();
+    const hit = STAT_KEY_META_LOWER[cleaned];
+    if (hit) return hit;
+  }
+  return null;
+}
+
+function humanizeStatToken(raw: string, shortMode: boolean): string {
+  const base = raw
+    .trim()
+    .replace(/^BASKETBALL_/i, '')
+    .replace(/_(?:NAME|CODE|LABEL|TEXT)$/i, '');
+  if (shortMode) {
+    return base
+      .replace(/PerGame$/i, '/G')
+      .replace(/Percentage$/i, '%')
+      .replace(/_/g, ' ')
+      .trim()
+      .toUpperCase();
+  }
+  const spaced = base
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .replace(/_/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return spaced ? spaced.charAt(0).toUpperCase() + spaced.slice(1) : raw;
+}
+
+export function formatStatHeaderCode(
+  key?: string | null,
+  rawCode?: string | null,
+  rawName?: string | null
+): string {
+  const meta = lookupStatMeta(key, rawCode, rawName);
+  if (meta) return meta.code;
+  const trimmedCode = (rawCode || '').trim();
+  if (trimmedCode && !isRawTranslationKey(trimmedCode)) return trimmedCode;
+  const trimmedName = (rawName || '').trim();
+  if (trimmedName && !isRawTranslationKey(trimmedName) && trimmedName.length <= 8) {
+    return trimmedName;
+  }
+  return humanizeStatToken(key || rawCode || rawName || '', true);
+}
+
+export function formatStatHeaderName(
+  key?: string | null,
+  rawName?: string | null,
+  rawCode?: string | null
+): string {
+  const isDe = getAppLanguage() === 'de';
+  const meta = lookupStatMeta(key, rawCode, rawName);
+  if (meta) return isDe ? meta.nameDe : meta.nameEn;
+  const trimmedName = (rawName || '').trim();
+  if (trimmedName && !isRawTranslationKey(trimmedName)) return trimmedName;
+  const trimmedCode = (rawCode || '').trim();
+  if (trimmedCode && !isRawTranslationKey(trimmedCode)) return trimmedCode;
+  return humanizeStatToken(key || rawName || rawCode || '', false);
+}
+
 export function formatStatCategoryLabel(key: string, fallback?: string): string {
   const isDe = getAppLanguage() === 'de';
-  if (key === 'averages') return isDe ? 'Durchschnitt' : 'Averages';
-  if (key === 'shootingstatistics') return isDe ? 'Wurfquoten' : 'Shooting';
-  if (key === 'totals') return isDe ? 'Gesamt' : 'Totals';
-  if (key === 'summarystatistics') return isDe ? 'Erweitert' : 'Advanced';
-  return fallback || key;
+  const k = key.toLowerCase();
+  if (k === 'averages' || k === 'pergame') return isDe ? 'Durchschnitt' : 'Averages';
+  if (k === 'shootingstatistics' || k === 'shooting') return isDe ? 'Wurfquoten' : 'Shooting';
+  if (k === 'totals' || k === 'general') return isDe ? 'Gesamt' : 'Totals';
+  if (k === 'summarystatistics' || k === 'advanced') return isDe ? 'Erweitert' : 'Advanced';
+  if (fallback && !isRawTranslationKey(fallback)) return fallback;
+  return humanizeStatToken(key || fallback || '', false);
 }
 
 /** Format ISO duration like PT31M35S -> 32 (compact) or 31:35 (exact) */

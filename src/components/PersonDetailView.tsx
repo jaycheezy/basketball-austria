@@ -6,6 +6,7 @@ import {
   formatDateTimeBadge,
   formatMinutesCompact,
   formatMinutesExact,
+  formatStatHeaderCode,
   getNationalityFlag,
   normalizeTeamGlowColor,
 } from '../api';
@@ -35,33 +36,6 @@ import { CourtShotPlot, type ShotMetric } from './CourtShotPlot';
 import { SeasonShareCardModal } from './SeasonShareCardModal';
 import { ShareButton } from './ShareButton';
 import { ZoneBreakdownCard } from './ZoneBreakdownCard';
-
-const AVERAGE_KEY_LABELS: Record<string, string> = {
-  pointsPerGame: 'PPG',
-  reboundsPerGame: 'RPG',
-  assistsPerGame: 'APG',
-  stealsPerGame: 'SPG',
-  blocksPerGame: 'BPG',
-  turnoversPerGame: 'TOPG',
-  minutesPerGame: 'MPG',
-  efficiencyPerGame: 'EFF',
-  foulsPerGame: 'FPG',
-  threePointsMadePerGame: '3PM/G',
-};
-
-function formatAverageLabel(key: string, rawName?: string | null): string {
-  const mapped = AVERAGE_KEY_LABELS[key];
-  if (mapped) return mapped;
-  const trimmed = (rawName || '').trim();
-  if (trimmed && !/^BASKETBALL_.*_CODE$/i.test(trimmed)) return trimmed;
-  return key
-    .replace(/^BASKETBALL_/i, '')
-    .replace(/_CODE$/i, '')
-    .replace(/PerGame$/i, '/G')
-    .replace(/([a-z])([A-Z])/g, '$1 $2')
-    .trim()
-    .toUpperCase();
-}
 
 interface PersonDetailViewProps {
   leagueKey?: string;
@@ -386,8 +360,9 @@ export function PersonDetailView({
           .slice(0, 3)
           .map(
             (a) =>
-              `${typeof a.value === 'number' ? a.value.toFixed(1) : a.value} ${formatAverageLabel(
+              `${typeof a.value === 'number' ? a.value.toFixed(1) : a.value} ${formatStatHeaderCode(
                 a.key,
+                undefined,
                 a.name
               )}`
           )
@@ -769,7 +744,7 @@ export function PersonDetailView({
                           whiteSpace: 'nowrap',
                         }}
                       >
-                        {formatAverageLabel(av.key, av.name)}
+                        {formatStatHeaderCode(av.key, undefined, av.name)}
                       </div>
                     </div>
                   ))}

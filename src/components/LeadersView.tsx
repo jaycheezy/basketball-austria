@@ -5,6 +5,8 @@ import {
   fetchStatisticsLeaders,
   fetchStatisticsPersons,
   formatStatCategoryLabel,
+  formatStatHeaderCode,
+  formatStatHeaderName,
   formatTableStatValue,
   toSortableStatValue,
 } from '../api';
@@ -150,11 +152,24 @@ export function LeadersView({
               )}
             </div>
           ) : (
-            orderedLeaders.map((cat) => (
+            orderedLeaders.map((cat) => {
+              const code = formatStatHeaderCode(
+                cat.header.key,
+                cat.header.code,
+                cat.header.name
+              );
+              const name = formatStatHeaderName(
+                cat.header.key,
+                cat.header.name,
+                cat.header.code
+              );
+              const heading =
+                name && code && name.toLowerCase() !== code.toLowerCase()
+                  ? `${code} (${name})`
+                  : name || code;
+              return (
               <div key={cat.header.key} className="card">
-                <h3 className="card-title">
-                  {cat.header.code || cat.header.name} ({cat.header.name})
-                </h3>
+                <h3 className="card-title">{heading}</h3>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                   {cat.data.map((entry, idx) => {
                     const pid =
@@ -265,7 +280,8 @@ export function LeadersView({
                   })}
                 </div>
               </div>
-            ))
+              );
+            })
           )}
         </div>
       )}
@@ -309,6 +325,7 @@ export function LeadersView({
                   {activeCat.headers.map((h, idx) => (
                     <th
                       key={h.key}
+                      title={formatStatHeaderName(h.key, h.name, h.code)}
                       className={`sortable ${sortIdx === idx ? 'sorted' : ''}`}
                       onClick={() => {
                         if (sortIdx === idx) {
@@ -319,7 +336,7 @@ export function LeadersView({
                         }
                       }}
                     >
-                      {h.name}
+                      {formatStatHeaderCode(h.key, h.code, h.name)}
                       {sortIdx === idx ? (sortDir === 'desc' ? '↓' : '↑') : ''}
                     </th>
                   ))}
