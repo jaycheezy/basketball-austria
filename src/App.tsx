@@ -10,6 +10,7 @@ import {
 import { BottomNav, type MainScreen } from './components/BottomNav';
 import { BoxScoreView } from './components/BoxScoreView';
 import { type ShotMetric, type ShotPlotMode } from './components/CourtShotPlot';
+import { FinalScoreShareModal } from './components/FinalScoreShareModal';
 import { GamecastView } from './components/GamecastView';
 import { GameShareCardModal } from './components/GameShareCardModal';
 import { GlobalSearchModal } from './components/GlobalSearchModal';
@@ -63,10 +64,7 @@ import {
   resolvePlayerGameCard,
   type GameCardRecommendation,
 } from './gameCardMetrics';
-import type {
-  GameCardArcMode,
-  GameCardVariant,
-} from './gameCardRenderer';
+import type { GameCardVariant } from './gameCardRenderer';
 import {
   fetchServerLeagueBaselineSnapshot,
   isSnapshotMatching,
@@ -167,9 +165,9 @@ export function App() {
     player: PlayerBoxRow;
     team: Competitor;
     variant: GameCardVariant;
-    initialArcMode?: GameCardArcMode;
     suggestionReason?: string | null;
   } | null>(null);
+  const [finalShareOpen, setFinalShareOpen] = useState(false);
 
   const [searchOpen, setSearchOpen] = useState(false);
   const [serverSearchDir, setServerSearchDir] =
@@ -261,6 +259,7 @@ export function App() {
         setMetaOverride({});
         setSelectedPlayer(null);
         setShareCardTarget(null);
+        setFinalShareOpen(false);
       }
 
       setLeagueKey(next.leagueKey);
@@ -891,7 +890,6 @@ export function App() {
         player,
         team,
         variant: rec?.variant || 'arcs',
-        initialArcMode: rec?.arcMode || 'threes',
         suggestionReason: rec?.reason || null,
       });
     },
@@ -1483,6 +1481,10 @@ export function App() {
             leagueName={league.name}
             standingsByEntity={standingsByEntity}
             onOpenTeam={handleOpenTeam}
+            onShareFinalCard={() => {
+              ensurePbp();
+              setFinalShareOpen(true);
+            }}
           />
 
           <div className="tabs-bar" role="tablist">
@@ -1571,8 +1573,10 @@ export function App() {
 
               {matchTab === 'pbp' && (
                 <PlayByPlayView
+                  detail={activeDetail}
                   pbpDetail={activeFixtureId ? pbpCache[activeFixtureId] || null : null}
                   loading={pbpLoading}
+                  onSelectPlayer={(player, team) => setSelectedPlayer({ player, team })}
                 />
               )}
 
@@ -1584,6 +1588,7 @@ export function App() {
                   }
                   pbpDetail={activeFixtureId ? pbpCache[activeFixtureId] || null : null}
                   onEnsurePbp={ensurePbp}
+                  onSelectPlayer={(player, team) => setSelectedPlayer({ player, team })}
                 />
               )}
 
@@ -1617,11 +1622,23 @@ export function App() {
         fixtureDetail={activeDetail}
         pbpDetail={activeFixtureId ? pbpCache[activeFixtureId] || null : null}
         pbpLoading={pbpLoading}
-        suppressEscape={Boolean(shareCardTarget) || searchOpen}
+        suppressEscape={Boolean(shareCardTarget) || finalShareOpen || searchOpen}
         onEnsurePbp={ensurePbp}
         onShareGameCard={handleOpenShareCard}
         onOpenPersonProfile={handleOpenPerson}
         onClose={() => setSelectedPlayer(null)}
+      />
+
+      <FinalScoreShareModal
+        open={finalShareOpen && screen === 'match'}
+        detail={activeDetail}
+        summary={activeSummary}
+        pbpDetail={activeFixtureId ? pbpCache[activeFixtureId] || null : null}
+        pbpLoading={pbpLoading}
+        onEnsurePbp={ensurePbp}
+        standingsByEntity={standingsByEntity}
+        leagueName={league.name}
+        onClose={() => setFinalShareOpen(false)}
       />
 
       <GameShareCardModal
@@ -1632,7 +1649,6 @@ export function App() {
         pbpLoading={pbpLoading}
         onEnsurePbp={ensurePbp}
         variant={shareCardTarget?.variant}
-        initialArcMode={shareCardTarget?.initialArcMode}
         suggestionReason={shareCardTarget?.suggestionReason}
         leagueName={league.name}
         leagueShortName={league.shortName}

@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   ChevronDown,
@@ -39,6 +39,7 @@ export function TopHeader({
   const pivotRef = useRef<HTMLButtonElement | null>(null);
   const leagueMenuRef = useRef<HTMLDivElement | null>(null);
   const [leagueOpen, setLeagueOpen] = useState(false);
+  const [stripEdges, setStripEdges] = useState({ left: false, right: false });
   const { lang, setLang, msg } = useI18n();
 
   const leagueGroups = useMemo(() => {
@@ -92,6 +93,21 @@ export function TopHeader({
     );
   }, [visibleGames, activeFixtureId]);
 
+  const updateStripEdges = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) {
+      setStripEdges((prev) =>
+        prev.left || prev.right ? { left: false, right: false } : prev
+      );
+      return;
+    }
+    const left = el.scrollLeft > 2;
+    const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
+    setStripEdges((prev) =>
+      prev.left === left && prev.right === right ? prev : { left, right }
+    );
+  }, []);
+
   useEffect(() => {
     const container = scrollRef.current;
     const target = pivotRef.current;
@@ -99,7 +115,25 @@ export function TopHeader({
     const targetLeft =
       target.offsetLeft - container.clientWidth / 2 + target.clientWidth / 2;
     container.scrollTo({ left: Math.max(0, targetLeft), behavior: 'auto' });
-  }, [scrollTargetId, visibleGames.length]);
+    updateStripEdges();
+  }, [scrollTargetId, visibleGames.length, showStrip, updateStripEdges]);
+
+  useEffect(() => {
+    if (!showStrip) return;
+    const container = scrollRef.current;
+    if (!container) return;
+    updateStripEdges();
+    const ro =
+      typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(updateStripEdges)
+        : null;
+    ro?.observe(container);
+    window.addEventListener('resize', updateStripEdges);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', updateStripEdges);
+    };
+  }, [showStrip, visibleGames.length, updateStripEdges]);
 
   let lastDateTag = '';
 
@@ -174,6 +208,31 @@ export function TopHeader({
         </div>
 
         <div className="top-bar-actions">
+          {import.meta.env.DEV && (
+            <a
+              href="/__dev/viz"
+              title="Dev Visualization Gallery"
+              aria-label="Open Dev Visualization Gallery"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                height: 28,
+                padding: '0 8px',
+                borderRadius: 999,
+                fontSize: 10,
+                fontWeight: 800,
+                letterSpacing: '0.06em',
+                color: '#fdba74',
+                background: 'rgba(251, 146, 60, 0.14)',
+                border: '1px solid rgba(251, 146, 60, 0.42)',
+                textDecoration: 'none',
+                flexShrink: 0,
+              }}
+            >
+              DEV
+            </a>
+          )}
           <div
             className="lang-toggle"
             role="group"
@@ -215,8 +274,16 @@ export function TopHeader({
       </div>
 
       {showStrip && visibleGames.length > 0 && (
-        <div className="game-strip-bar">
-          <div className="game-strip-scroll" ref={scrollRef}>
+        <div
+          className={`game-strip-bar ${stripEdges.left ? 'fade-left' : ''} ${
+            stripEdges.right ? 'fade-right' : ''
+          }`}
+        >
+          <div
+            className="game-strip-scroll"
+            ref={scrollRef}
+            onScroll={updateStripEdges}
+          >
             {visibleGames.map((g) => {
               const home = g.competitors.find((c) => c.isHome) || g.competitors[0];
               const away = g.competitors.find((c) => !c.isHome) || g.competitors[1];

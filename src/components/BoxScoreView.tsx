@@ -248,6 +248,39 @@ export function BoxScoreView({
     [allStats]
   );
 
+  const homeRecs = useMemo(() => {
+    if (!onQuickShareCard || !statsRoot || !home || !away) {
+      return new Map<string, GameCardRecommendation>();
+    }
+    return selectBoxScoreCardRecommendations({
+      rows: statsRoot.home?.persons?.[0]?.rows || [],
+      team: home,
+      opp: away,
+      pbpDetail,
+      maxPerTeam: 3,
+    });
+  }, [onQuickShareCard, statsRoot, home, away, pbpDetail]);
+
+  const awayRecs = useMemo(() => {
+    if (!onQuickShareCard || !statsRoot || !home || !away) {
+      return new Map<string, GameCardRecommendation>();
+    }
+    return selectBoxScoreCardRecommendations({
+      rows: statsRoot.away?.persons?.[0]?.rows || [],
+      team: away,
+      opp: home,
+      pbpDetail,
+      maxPerTeam: 3,
+    });
+  }, [onQuickShareCard, statsRoot, home, away, pbpDetail]);
+
+  const presentVariants = useMemo(() => {
+    const set = new Set<GameCardRecommendation['variant']>();
+    for (const r of homeRecs.values()) set.add(r.variant);
+    for (const r of awayRecs.values()) set.add(r.variant);
+    return set;
+  }, [homeRecs, awayRecs]);
+
   const handleSort = (key: string) => {
     if (sortKey === key) {
       if (sortDir === 'desc') {
@@ -298,11 +331,11 @@ export function BoxScoreView({
 
   const teamsToRender: Array<{
     team: Competitor;
-    opp: Competitor;
     block: TeamStatisticsBlock;
+    recommendationsByPerson: Map<string, GameCardRecommendation>;
   }> = [
-    { team: home, opp: away, block: statsRoot.home },
-    { team: away, opp: home, block: statsRoot.away },
+    { team: home, block: statsRoot.home, recommendationsByPerson: homeRecs },
+    { team: away, block: statsRoot.away, recommendationsByPerson: awayRecs },
   ];
 
   const gameMinutes = useMemo(() => {
@@ -324,13 +357,12 @@ export function BoxScoreView({
 
   return (
     <div>
-      {teamsToRender.map(({ team, opp, block }, idx) => (
+      {teamsToRender.map(({ team, block, recommendationsByPerson }, idx) => (
         <TeamBoxTable
           key={team.entityId}
           team={team}
-          opp={opp}
           block={block}
-          pbpDetail={pbpDetail}
+          recommendationsByPerson={recommendationsByPerson}
           gameMinutes={gameMinutes}
           staff={detail.teamStaff?.[team.entityId] || []}
           columns={visibleCols}
@@ -350,15 +382,55 @@ export function BoxScoreView({
           onOpenTeam={() => onOpenTeam(team.entityId)}
         />
       ))}
+
+      <div className="box-shared-legend">
+        {presentVariants.size > 0 && (
+          <div className="box-shared-legend-row">
+            <span className="box-footnote-legend">
+              {presentVariants.has('takeover') && (
+                <span className="box-legend-item takeover">
+                  <TakeoverGlyph size={11} /> Takeover
+                </span>
+              )}
+              {presentVariants.has('arcs') && (
+                <span className="box-legend-item arcs">
+                  <ShotCastGlyph size={11} /> Shot Cast
+                </span>
+              )}
+              {presentVariants.has('floorGeneral') && (
+                <span className="box-legend-item floorGeneral">
+                  <FloorGeneralGlyph size={11} /> Floor Gen
+                </span>
+              )}
+              {presentVariants.has('paintGlass') && (
+                <span className="box-legend-item paintGlass">
+                  <PaintGlassGlyph size={11} /> Paint &amp; Glass
+                </span>
+              )}
+            </span>
+            <span>{msg('— tap to share', '— tippen zum Teilen')}</span>
+          </div>
+        )}
+
+        <div className="box-shared-legend-row">
+          <span className="box-legend-item">
+            <span className="dd-badge" aria-hidden="true">DD</span>
+            <span>Double-Double</span>
+          </span>
+          <span className="box-legend-item">
+            <span className="dd-badge td" aria-hidden="true">TD</span>
+            <span>Triple-Double</span>
+          </span>
+        </div>
+      </div>
     </div>
   );
 }
 
 interface TeamBoxTableProps {
   team: Competitor;
-  opp: Competitor;
   block: TeamStatisticsBlock;
-  pbpDetail: FixtureDetailData | null;
+  recommendationsByPerson: Map<string, GameCardRecommendation>;
   gameMinutes: number;
   staff: Array<{ name: string; roleLabel?: string | null; role: string }>;
   columns: ColumnDef[];
@@ -376,9 +448,8 @@ interface TeamBoxTableProps {
 
 function TeamBoxTable({
   team,
-  opp,
   block,
-  pbpDetail,
+  recommendationsByPerson,
   gameMinutes,
   staff,
   columns,
@@ -399,17 +470,6 @@ function TeamBoxTable({
   const entity = block.entity || {};
   const colCtx: ColumnTeamContext = { teamEntity: entity, gameMinutes };
   const teamRowCtx: ColumnTeamContext = { teamEntity: entity, gameMinutes, isTeamRow: true };
-
-  const recommendationsByPerson = useMemo(() => {
-    if (!onQuickShareCard) return new Map<string, GameCardRecommendation>();
-    return selectBoxScoreCardRecommendations({
-      rows,
-      team,
-      opp,
-      pbpDetail,
-      maxPerTeam: 3,
-    });
-  }, [rows, team, opp, pbpDetail, onQuickShareCard]);
 
   const sortList = (list: PlayerBoxRow[]) => {
     const copy = [...list];
@@ -649,36 +709,6 @@ function TeamBoxTable({
                 '● Grüner Punkt = aktuell am Feld · '
               )
             : ''}
-          {recommendationsByPerson.size > 0 && (() => {
-            const present = new Set(
-              Array.from(recommendationsByPerson.values()).map((r) => r.variant)
-            );
-            return (
-              <span className="box-footnote-legend">
-                {present.has('takeover') && (
-                  <span className="box-legend-item takeover">
-                    <TakeoverGlyph size={11} /> Takeover
-                  </span>
-                )}
-                {present.has('arcs') && (
-                  <span className="box-legend-item arcs">
-                    <ShotCastGlyph size={11} /> Shot Cast
-                  </span>
-                )}
-                {present.has('floorGeneral') && (
-                  <span className="box-legend-item floorGeneral">
-                    <FloorGeneralGlyph size={11} /> Floor Gen
-                  </span>
-                )}
-                {present.has('paintGlass') && (
-                  <span className="box-legend-item paintGlass">
-                    <PaintGlassGlyph size={11} /> Paint &amp; Glass
-                  </span>
-                )}
-                <span>{msg('— tap to share · ', '— tippen zum Teilen · ')}</span>
-              </span>
-            );
-          })()}
           {extra && (extra.rebounds ?? 0) > 0
             ? msg(
                 `Team Rebounds: ${extra.rebounds} (${extra.reboundsOffensive ?? 0} Off / ${extra.reboundsDefensive ?? 0} Def)`,

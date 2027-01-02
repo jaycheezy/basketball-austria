@@ -6,12 +6,19 @@ import {
   recommendGameCard,
   resolvePlayerGameCard,
   selectBoxScoreCardRecommendations,
+  selectShotCastArcShots,
 } from '../src/gameCardMetrics.ts';
 import {
   CARD_HEIGHT,
   CARD_WIDTH,
   renderPlayerGameCard,
 } from '../src/gameCardRenderer.ts';
+import {
+  ANIMATED_CARD_DURATION_MS,
+  createAnimatedCardSession,
+  renderAnimatedGameCardFrame,
+  supportsCardAnimation,
+} from '../src/gameCardAnimator.ts';
 import {
   detectRasterImageMime,
   isAllowedImageUrl,
@@ -494,7 +501,7 @@ test('renderPlayerGameCard keeps all 3D court vertices, corner-3 arcs, and text 
     leagueShortName: 'BSL',
   });
 
-  renderPlayerGameCard(mockCanvas, card, { variant: 'arcs', arcMode: 'threes' });
+  renderPlayerGameCard(mockCanvas, card, { variant: 'arcs' });
 
   assert.equal(mockCanvas.width, CARD_WIDTH);
   assert.equal(mockCanvas.height, CARD_HEIGHT);
@@ -526,14 +533,104 @@ test('renderPlayerGameCard keeps all 3D court vertices, corner-3 arcs, and text 
     );
   }
 
-  // Also ensure zero-shots & 'all' mode render cleanly without throwing
+  // Also ensure zero-shots card renders cleanly without throwing
   const emptyCard = buildPlayerGameCardData({
     player: makePlayer({ statistics: { points: 0, assists: 0 } }),
     team: home,
     fixtureDetail: pbp,
     pbpDetail: null,
   });
-  renderPlayerGameCard(mockCanvas, emptyCard, { variant: 'arcs', arcMode: 'all' });
+  renderPlayerGameCard(mockCanvas, emptyCard, { variant: 'arcs' });
+});
+
+test('selectShotCastArcShots smartly displays 2PT arcs when applicable without a manual toggle', () => {
+  const mkShot = (
+    id: string,
+    svgX: number,
+    svgY: number,
+    isThree: boolean,
+    made = true
+  ) => ({
+    eventId: id,
+    entityId: 'team-home',
+    personId: 'p-1',
+    name: 'Test Player',
+    bib: '7',
+    made,
+    isThree,
+    svgX,
+    svgY,
+    periodId: 1,
+    clock: '05:00',
+  });
+
+  // 1) 3+ made 3PT -> golden 3PT arcs only; 2PT makes stay as glowing floor rings
+  const threeBarrage = selectShotCastArcShots([
+    mkShot('t1', 10, 14, true),
+    mkShot('t2', 32, 74, true),
+    mkShot('t3', 120, 72, true),
+    mkShot('p1', 75, 18, false),
+    mkShot('p2', 78, 20, false),
+    mkShot('m1', 75, 86, true, false),
+  ]);
+  assert.equal(threeBarrage.strategy, 'threes');
+  assert.equal(threeBarrage.arcShots.length, 3);
+  assert.equal(threeBarrage.ringShots.length, 2);
+
+  // 2) 2 made 3PT + 3 made 2PT (5 total makes) -> smartly arcs ALL 5 made shots
+  const mixedFive = selectShotCastArcShots([
+    mkShot('t1', 28, 72, true),
+    mkShot('t2', 122, 70, true),
+    mkShot('p1', 75, 19, false),
+    mkShot('p2', 78, 22, false),
+    mkShot('p3', 98, 45, false),
+  ]);
+  assert.equal(mixedFive.strategy, 'all');
+  assert.equal(mixedFive.arcThreeCount, 2);
+  assert.equal(mixedFive.arcTwoCount, 3);
+  assert.equal(mixedFive.ringShots.length, 0);
+
+  // 3) 2 made 3PT + 2 mid-range 2PT + 4 rim finishes (8 total makes) -> arcs 3PT & mid-range, rings rim finishes
+  const twoLevelEight = selectShotCastArcShots([
+    mkShot('t1', 28, 72, true),
+    mkShot('t2', 122, 70, true),
+    mkShot('mid1', 104, 48, false),
+    mkShot('mid2', 44, 52, false),
+    mkShot('rim1', 75, 17, false),
+    mkShot('rim2', 73, 19, false),
+    mkShot('rim3', 77, 18, false),
+    mkShot('rim4', 75, 22, false),
+  ]);
+  assert.equal(twoLevelEight.strategy, 'jumpers');
+  assert.equal(twoLevelEight.arcThreeCount, 2);
+  assert.equal(twoLevelEight.arcTwoCount, 2);
+  assert.equal(twoLevelEight.ringTwoCount, 4);
+
+  // 4) 0 made 3PT + 4 mid-range 2PT + 3 rim finishes (7 total makes) -> arcs mid-range jumpers, rings rim
+  const midRangeZeroThree = selectShotCastArcShots([
+    mkShot('mid1', 104, 48, false),
+    mkShot('mid2', 44, 52, false),
+    mkShot('mid3', 75, 56, false),
+    mkShot('mid4', 96, 38, false),
+    mkShot('rim1', 75, 17, false),
+    mkShot('rim2', 73, 19, false),
+    mkShot('rim3', 77, 18, false),
+  ]);
+  assert.equal(midRangeZeroThree.strategy, 'jumpers');
+  assert.equal(midRangeZeroThree.arcTwoCount, 4);
+  assert.equal(midRangeZeroThree.ringTwoCount, 3);
+
+  // 5) 0 made 3PT + 5 pure rim finishes -> arcs all 5 so the Shot Cast court always has arcs
+  const pureSlasher = selectShotCastArcShots([
+    mkShot('rim1', 75, 17, false),
+    mkShot('rim2', 73, 19, false),
+    mkShot('rim3', 77, 18, false),
+    mkShot('rim4', 72, 22, false),
+    mkShot('rim5', 79, 21, false),
+  ]);
+  assert.equal(pureSlasher.strategy, 'all');
+  assert.equal(pureSlasher.arcTwoCount, 5);
+  assert.equal(pureSlasher.ringShots.length, 0);
 });
 
 test('Game Takeover builds perspective-oriented game flow, collapses same-clock FTs, identifies hot quarter, and selects clutch spotlight shot', () => {
@@ -943,7 +1040,6 @@ test('recommendGameCard filters quiet bench lines, favors winning team for Takeo
   });
   assert.ok(hotThreeRec);
   assert.equal(hotThreeRec.variant, 'arcs');
-  assert.equal(hotThreeRec.arcMode, 'threes');
   assert.equal(hotThreeRec.earned, true);
   assert.match(hotThreeRec.reason, /3-4 3PT/);
 
@@ -997,7 +1093,6 @@ test('recommendGameCard filters quiet bench lines, favors winning team for Takeo
   });
   assert.ok(shooterRec);
   assert.equal(shooterRec.variant, 'arcs');
-  assert.equal(shooterRec.arcMode, 'threes');
   assert.equal(shooterRec.badgeLabel, 'Shot Cast');
   assert.match(shooterRec.reason, /5-8 3PT/);
 
@@ -1705,4 +1800,350 @@ test('Paint & Glass recommends interior anchors, computes rebound share & quarte
     pbpDetail: null,
   });
   renderPlayerGameCard(mockCanvas, noPbpCard, { variant: 'paintGlass' });
+});
+
+test('animated Takeover, Shot Cast, Floor General, and Paint & Glass render cleanly across timeline, clutch highlights, OT, and empty PBP', () => {
+  assert.equal(supportsCardAnimation('takeover'), true);
+  assert.equal(supportsCardAnimation('arcs'), true);
+  assert.equal(supportsCardAnimation('floorGeneral'), true);
+  assert.equal(supportsCardAnimation('paintGlass'), true);
+
+  const home = makeCompetitor({ score: 90 });
+  const away = makeCompetitor({
+    entityId: 'team-away',
+    name: 'Swans Gmunden',
+    code: 'GMU',
+    isHome: false,
+    score: 84,
+    colors: { primary: '#1d4ed8' },
+  });
+  const star = makePlayer();
+  const fixture: FixtureDetailData = {
+    fixture: {
+      fixtureId: 'fx-anim-1',
+      status: 'CONFIRMED',
+      startTimeLocal: '2026-12-20T17:30:00+01:00',
+      competitors: [home, away],
+    },
+    periodData: [
+      {
+        periodId: 1,
+        durationMinutes: 10,
+        elapsedMinutesBeforePeriod: 0,
+        events: [
+          {
+            eventId: 'a1',
+            periodId: 1,
+            clock: '08:00',
+            entityId: 'team-home',
+            personId: 'p-star',
+            eventType: '2pt',
+            success: true,
+            x: 10,
+            y: 45,
+            scores: { 'team-home': 2, 'team-away': 0 },
+          },
+          {
+            eventId: 'a2',
+            periodId: 1,
+            clock: '05:00',
+            entityId: 'team-home',
+            personId: 'p-star',
+            eventType: '3pt',
+            success: false,
+            x: 24,
+            y: 16,
+            scores: { 'team-home': 2, 'team-away': 4 },
+          },
+          {
+            eventId: 'a-reb1',
+            periodId: 1,
+            clock: '04:00',
+            entityId: 'team-home',
+            personId: 'p-star',
+            eventType: 'rebound',
+            eventSubType: 'offensive',
+          },
+          {
+            eventId: 'a-blk1',
+            periodId: 1,
+            clock: '02:30',
+            entityId: 'team-home',
+            personId: 'p-star',
+            eventType: 'block',
+          },
+          {
+            eventId: 'a-ast-shot1',
+            periodId: 1,
+            clock: '01:20',
+            entityId: 'team-home',
+            personId: 'p-wing',
+            name: 'Daniel Friedrich',
+            bib: '11',
+            eventType: '3pt',
+            success: true,
+            x: 28,
+            y: 12,
+            scores: { 'team-home': 12, 'team-away': 10 },
+          },
+          {
+            eventId: 'a-ast1',
+            periodId: 1,
+            clock: '01:20',
+            entityId: 'team-home',
+            personId: 'p-star',
+            eventType: 'assist',
+            desc: 'Assist',
+          },
+        ],
+      },
+      {
+        periodId: 4,
+        durationMinutes: 10,
+        elapsedMinutesBeforePeriod: 30,
+        events: [
+          {
+            eventId: 'a3',
+            periodId: 4,
+            clock: '01:30',
+            entityId: 'team-home',
+            personId: 'p-star',
+            eventType: '3pt',
+            eventSubType: 'stepBack',
+            success: true,
+            x: 26,
+            y: 18,
+            scores: { 'team-home': 86, 'team-away': 84 },
+          },
+          {
+            eventId: 'a-ast-shot2',
+            periodId: 4,
+            clock: '00:55',
+            entityId: 'team-home',
+            personId: 'p-big',
+            name: 'Erik Dietz',
+            bib: '14',
+            eventType: '2pt',
+            success: true,
+            x: 9,
+            y: 50,
+            scores: { 'team-home': 88, 'team-away': 84 },
+          },
+          {
+            eventId: 'a-ast2',
+            periodId: 4,
+            clock: '00:55',
+            entityId: 'team-home',
+            personId: 'p-star',
+            eventType: 'assist',
+            desc: 'Assist',
+          },
+        ],
+      },
+      {
+        periodId: 5,
+        isOvertime: true,
+        durationMinutes: 5,
+        elapsedMinutesBeforePeriod: 40,
+        events: [
+          {
+            eventId: 'a4',
+            periodId: 5,
+            clock: '00:45',
+            entityId: 'team-home',
+            personId: 'p-star',
+            eventType: '2pt',
+            eventSubType: 'drivingLayup',
+            success: true,
+            x: 8,
+            y: 49,
+            scores: { 'team-home': 90, 'team-away': 84 },
+          },
+        ],
+      },
+    ],
+  };
+
+  const card = buildPlayerGameCardData({
+    player: star,
+    team: home,
+    fixtureDetail: fixture,
+    pbpDetail: fixture,
+  });
+
+  // Chronological elapsed timestamps recorded for both makes & misses (including OT)
+  assert.equal(card.shotElapsedSec?.['a1'], 120);
+  assert.equal(card.shotElapsedSec?.['a2'], 300);
+  assert.equal(card.shotElapsedSec?.['a3'], 2310);
+  assert.equal(card.shotElapsedSec?.['a4'], 2655);
+  assert.ok(card.spotlightShot && typeof card.spotlightShot.t === 'number');
+  assert.equal(card.assistedShots.length, 2);
+  assert.equal(card.assistedShots[0].t, 520);
+  assert.equal(card.assistedShots[1].t, 2345);
+  assert.ok(card.paintTimelineEvents && card.paintTimelineEvents.some((e) => e.kind === 'oreb' && e.t === 360));
+  assert.ok(card.paintTimelineEvents && card.paintTimelineEvents.some((e) => e.kind === 'block' && e.t === 450));
+
+  const noopGrad = { addColorStop: () => {} };
+  const makeMockCanvas = () => {
+    const texts: string[] = [];
+    const mockCtx = {
+      save: () => {},
+      restore: () => {},
+      clip: () => {},
+      translate: () => {},
+      scale: () => {},
+      clearRect: () => {},
+      beginPath: () => {},
+      closePath: () => {},
+      fill: () => {},
+      stroke: () => {},
+      setLineDash: () => {},
+      fillRect: () => {},
+      strokeRect: () => {},
+      rect: () => {},
+      drawImage: () => {},
+      arc: () => {},
+      arcTo: () => {},
+      bezierCurveTo: () => {},
+      quadraticCurveTo: () => {},
+      moveTo: () => {},
+      lineTo: () => {},
+      createLinearGradient: () => noopGrad,
+      createRadialGradient: () => noopGrad,
+      measureText: (t: string) => ({ width: t.length * 10 }),
+      fillText: (text: string) => {
+        texts.push(text);
+      },
+    };
+    const canvas = {
+      width: 0,
+      height: 0,
+      getContext: () => mockCtx,
+    } as unknown as HTMLCanvasElement;
+    return { canvas, texts };
+  };
+
+  // Takeover session renders smoothly from 0ms through final poster hold
+  const takeoverSession = createAnimatedCardSession(card, { variant: 'takeover' });
+  const tStart = makeMockCanvas();
+  takeoverSession.renderFrame(tStart.canvas, 0);
+  assert.ok(tStart.texts.includes('0'));
+
+  const tEnd = makeMockCanvas();
+  takeoverSession.renderFrame(tEnd.canvas, ANIMATED_CARD_DURATION_MS);
+  assert.ok(tEnd.texts.includes(String(card.points)));
+  assert.ok(
+    card.spotlightShot?.calloutText
+      ? tEnd.texts.includes(card.spotlightShot.calloutText)
+      : true
+  );
+  takeoverSession.dispose();
+
+  // Shot Cast session renders chronologically with smart automatic 2PT arc selection
+  const sStart = makeMockCanvas();
+  renderAnimatedGameCardFrame(sStart.canvas, card, { variant: 'arcs' }, 0);
+  assert.ok(sStart.texts.includes('0 PTS'));
+
+  const sMid = makeMockCanvas();
+  renderAnimatedGameCardFrame(sMid.canvas, card, { variant: 'arcs' }, 3200);
+  assert.ok(sMid.texts.some((t) => t.includes('PTS')));
+
+  const sEnd = makeMockCanvas();
+  renderAnimatedGameCardFrame(
+    sEnd.canvas,
+    card,
+    { variant: 'arcs' },
+    ANIMATED_CARD_DURATION_MS
+  );
+  assert.ok(sEnd.texts.includes(`${card.points} PTS`));
+  assert.ok(sEnd.texts.includes('OT1'));
+
+  // Floor General session renders chronological dimes, live AST counter & Top Connections
+  const fgStart = makeMockCanvas();
+  renderAnimatedGameCardFrame(fgStart.canvas, card, { variant: 'floorGeneral' }, 0);
+  assert.ok(fgStart.texts.includes('0'));
+  assert.ok(fgStart.texts.includes('TOP CONNECTIONS'));
+
+  const fgMid = makeMockCanvas();
+  renderAnimatedGameCardFrame(fgMid.canvas, card, { variant: 'floorGeneral' }, 2600);
+  assert.ok(fgMid.texts.includes('AST'));
+
+  const fgEnd = makeMockCanvas();
+  renderAnimatedGameCardFrame(
+    fgEnd.canvas,
+    card,
+    { variant: 'floorGeneral' },
+    ANIMATED_CARD_DURATION_MS
+  );
+  assert.ok(fgEnd.texts.includes(String(card.assists)));
+  assert.ok(fgEnd.texts.includes('OT1'));
+  if (card.spotlightAssist?.calloutText) {
+    assert.ok(fgEnd.texts.includes(card.spotlightAssist.calloutText));
+  }
+
+  // Paint & Glass session renders rising BLK pillars, OREB shockwaves & growing Quarter Pulse bars
+  const pgPlayer = makePlayer({
+    statistics: {
+      minutes: '32:00',
+      points: 18,
+      rebounds: 14,
+      reboundsOffensive: 5,
+      reboundsDefensive: 9,
+      pointsInThePaint: 16,
+      assists: 2,
+      steals: 1,
+      blocks: 4,
+      plusMinus: 11,
+      efficiency: 29,
+      pointsTwoMade: 8,
+      pointsTwoAttempted: 11,
+      pointsThreeMade: 0,
+      pointsThreeAttempted: 0,
+      freeThrowsMade: 2,
+      freeThrowsAttempted: 3,
+    },
+  });
+  const pgCard = buildPlayerGameCardData({
+    player: pgPlayer,
+    team: home,
+    fixtureDetail: fixture,
+    pbpDetail: fixture,
+  });
+
+  const pgStart = makeMockCanvas();
+  renderAnimatedGameCardFrame(pgStart.canvas, pgCard, { variant: 'paintGlass' }, 0);
+  assert.ok(pgStart.texts.includes('0 PTS'));
+  assert.ok(pgStart.texts.includes('0 REB'));
+  assert.ok(pgStart.texts.includes('0 BLK'));
+
+  const pgMid = makeMockCanvas();
+  renderAnimatedGameCardFrame(pgMid.canvas, pgCard, { variant: 'paintGlass' }, 2800);
+  assert.ok(pgMid.texts.includes('QUARTER GLASS & PAINT PULSE'));
+
+  const pgEnd = makeMockCanvas();
+  renderAnimatedGameCardFrame(
+    pgEnd.canvas,
+    pgCard,
+    { variant: 'paintGlass' },
+    ANIMATED_CARD_DURATION_MS
+  );
+  assert.ok(pgEnd.texts.includes('18 PTS'));
+  assert.ok(pgEnd.texts.includes('14 REB'));
+  assert.ok(pgEnd.texts.includes('4 BLK'));
+  assert.ok(pgEnd.texts.includes('5 OREB'));
+  assert.ok(pgEnd.texts.includes('5 OFF REB'));
+  assert.ok(pgEnd.texts.includes('16 PAINT PTS'));
+
+  // Empty PBP fallback renders cleanly across all 4 animated variants without throwing
+  const noPbpCard = buildPlayerGameCardData({
+    player: star,
+    team: home,
+    fixtureDetail: fixture,
+    pbpDetail: null,
+  });
+  const emptyMock = makeMockCanvas();
+  renderAnimatedGameCardFrame(emptyMock.canvas, noPbpCard, { variant: 'takeover' }, 4800);
+  renderAnimatedGameCardFrame(emptyMock.canvas, noPbpCard, { variant: 'arcs' }, 4800);
+  renderAnimatedGameCardFrame(emptyMock.canvas, noPbpCard, { variant: 'floorGeneral' }, 4800);
+  renderAnimatedGameCardFrame(emptyMock.canvas, noPbpCard, { variant: 'paintGlass' }, 4800);
 });

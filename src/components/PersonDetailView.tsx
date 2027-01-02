@@ -1,5 +1,5 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, ArrowUpRight, Check, ChevronDown, ChevronRight } from 'lucide-react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { ArrowLeft, ArrowUpRight, Check, ChevronDown, ChevronRight, Flame } from 'lucide-react';
 import {
   fetchEntityDetail,
   fetchPersonDetail,
@@ -32,8 +32,36 @@ import type {
   StatHeader,
 } from '../types';
 import { CourtShotPlot, type ShotMetric } from './CourtShotPlot';
+import { SeasonShareCardModal } from './SeasonShareCardModal';
 import { ShareButton } from './ShareButton';
 import { ZoneBreakdownCard } from './ZoneBreakdownCard';
+
+const AVERAGE_KEY_LABELS: Record<string, string> = {
+  pointsPerGame: 'PPG',
+  reboundsPerGame: 'RPG',
+  assistsPerGame: 'APG',
+  stealsPerGame: 'SPG',
+  blocksPerGame: 'BPG',
+  turnoversPerGame: 'TOPG',
+  minutesPerGame: 'MPG',
+  efficiencyPerGame: 'EFF',
+  foulsPerGame: 'FPG',
+  threePointsMadePerGame: '3PM/G',
+};
+
+function formatAverageLabel(key: string, rawName?: string | null): string {
+  const mapped = AVERAGE_KEY_LABELS[key];
+  if (mapped) return mapped;
+  const trimmed = (rawName || '').trim();
+  if (trimmed && !/^BASKETBALL_.*_CODE$/i.test(trimmed)) return trimmed;
+  return key
+    .replace(/^BASKETBALL_/i, '')
+    .replace(/_CODE$/i, '')
+    .replace(/PerGame$/i, '/G')
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .trim()
+    .toUpperCase();
+}
 
 interface PersonDetailViewProps {
   leagueKey?: string;
@@ -261,12 +289,14 @@ export function PersonDetailView({
     done: 0,
     total: 0,
   });
+  const [seasonShareOpen, setSeasonShareOpen] = useState(false);
   const { lang, msg } = useI18n();
 
   useEffect(() => {
     setCache({});
     setTab(initialTab);
     setSeasonShots(null);
+    setSeasonShareOpen(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [personId, websiteId, seasonId, lang]);
 
@@ -354,7 +384,13 @@ export function PersonDetailView({
             return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
           })
           .slice(0, 3)
-          .map((a) => `${typeof a.value === 'number' ? a.value.toFixed(1) : a.value} ${a.name}`)
+          .map(
+            (a) =>
+              `${typeof a.value === 'number' ? a.value.toFixed(1) : a.value} ${formatAverageLabel(
+                a.key,
+                a.name
+              )}`
+          )
           .join(' · ')
       : '';
     const subtitle = [person.bib ? `#${person.bib}` : '', person.teamName || '']
@@ -373,7 +409,7 @@ export function PersonDetailView({
   }, [person, onMetaChange]);
 
   useEffect(() => {
-    if (tab !== 'shotchart' || seasonShots || !person) return;
+    if ((tab !== 'shotchart' && !seasonShareOpen) || seasonShots || !person) return;
     const signal = { cancelled: false };
     setShotsLoading(true);
     loadPlayerSeasonShots({
@@ -399,7 +435,16 @@ export function PersonDetailView({
     return () => {
       signal.cancelled = true;
     };
-  }, [tab, seasonShots, person, leagueKey, websiteId, personId, seasonId, games, leagueGamesSeasonId]);
+  }, [tab, seasonShareOpen, seasonShots, person, leagueKey, websiteId, personId, seasonId, games, leagueGamesSeasonId]);
+
+  const handleEnsureSeasonShareData = useCallback(() => {
+    if (cache.statistics) return;
+    fetchPersonDetail(websiteId, personId, seasonId, 'statistics')
+      .then((data) => {
+        setCache((prev) => (prev.statistics ? prev : { ...prev, statistics: data }));
+      })
+      .catch(() => {});
+  }, [cache.statistics, websiteId, personId, seasonId]);
 
   const effectiveBaseline = useMemo(() => {
     if (!seasonShots) return null;
@@ -471,7 +516,19 @@ export function PersonDetailView({
               <ArrowLeft size={15} /> {msg('Back', 'Zurück')}
             </button>
 
-            <ShareButton />
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              {person && (
+                <button
+                  type="button"
+                  className="person-share-card-btn"
+                  onClick={() => setSeasonShareOpen(true)}
+                >
+                  <Flame size={12} aria-hidden="true" />
+                  <span>{msg('Season Card', 'Saisonkarte')}</span>
+                </button>
+              )}
+              <ShareButton />
+            </div>
           </div>
 
           {person && (
@@ -670,7 +727,7 @@ export function PersonDetailView({
                 <div
                   style={{
                     display: 'grid',
-                    gridTemplateColumns: `repeat(${person.averages.length}, 1fr)`,
+                    gridTemplateColumns: `repeat(${person.averages.length}, minmax(0, 1fr))`,
                     gap: 8,
                     marginTop: 12,
                   }}
@@ -686,6 +743,7 @@ export function PersonDetailView({
                     <div
                       key={av.key}
                       style={{
+                        minWidth: 0,
                         background: 'rgba(255,255,255,0.06)',
                         borderRadius: 10,
                         padding: '8px 6px',
@@ -701,8 +759,17 @@ export function PersonDetailView({
                       >
                         {typeof av.value === 'number' ? av.value.toFixed(1) : av.value}
                       </div>
-                      <div style={{ fontSize: 10.5, color: 'var(--text-secondary)', fontWeight: 600 }}>
-                        {av.name}
+                      <div
+                        style={{
+                          fontSize: 10.5,
+                          color: 'var(--text-secondary)',
+                          fontWeight: 600,
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {formatAverageLabel(av.key, av.name)}
                       </div>
                     </div>
                   ))}
@@ -797,38 +864,48 @@ export function PersonDetailView({
                   style={{
                     display: 'flex',
                     justifyContent: 'space-between',
-                    alignItems: 'flex-start',
+                    alignItems: 'center',
                     marginBottom: 11,
                     gap: 8,
+                    flexWrap: 'wrap',
                   }}
                 >
-                  <div
-                    style={{
-                      color: 'var(--text)',
-                      fontSize: 14,
-                      fontWeight: 800,
-                      letterSpacing: '0.02em',
-                    }}
-                  >
-                    {msg('SHOT EFFICIENCY MAP', 'WURFEFFIZIENZ-KARTE')}
+                  <div>
+                    <div
+                      style={{
+                        color: 'var(--text)',
+                        fontSize: 14,
+                        fontWeight: 800,
+                        letterSpacing: '0.02em',
+                      }}
+                    >
+                      {msg('SHOT EFFICIENCY MAP', 'WURFEFFIZIENZ-KARTE')}
+                    </div>
+                    <div
+                      style={{
+                        fontSize: 11,
+                        color: 'var(--text-secondary)',
+                        fontVariantNumeric: 'tabular-nums',
+                        marginTop: 2,
+                      }}
+                    >
+                      {seasonShots.shots.length} FGA ·{' '}
+                      {seasonShots.playerTrackedGames > 0
+                        ? `${seasonShots.playerTrackedGames}G`
+                        : `${seasonShots.trackedGames} team G`}
+                      {seasonShots.totalGames > seasonShots.trackedGames
+                        ? ` (${seasonShots.trackedGames}/${seasonShots.totalGames} tracked)`
+                        : ''}
+                    </div>
                   </div>
-                  <span
-                    style={{
-                      fontSize: 11.5,
-                      color: 'var(--text-secondary)',
-                      whiteSpace: 'nowrap',
-                      fontVariantNumeric: 'tabular-nums',
-                      marginTop: 2,
-                    }}
+                  <button
+                    type="button"
+                    className="person-share-card-btn"
+                    onClick={() => setSeasonShareOpen(true)}
                   >
-                    {seasonShots.shots.length} FGA ·{' '}
-                    {seasonShots.playerTrackedGames > 0
-                      ? `${seasonShots.playerTrackedGames}G`
-                      : `${seasonShots.trackedGames} team G`}
-                    {seasonShots.totalGames > seasonShots.trackedGames
-                      ? ` (${seasonShots.trackedGames}/${seasonShots.totalGames} tracked)`
-                      : ''}
-                  </span>
+                    <Flame size={12} aria-hidden="true" />
+                    <span>{msg('Share Graphic', 'Grafik teilen')}</span>
+                  </button>
                 </div>
 
                 <CourtShotPlot
@@ -1222,6 +1299,19 @@ export function PersonDetailView({
           })}
         </div>
       )}
+
+      <SeasonShareCardModal
+        open={seasonShareOpen}
+        personDetail={cache.log || activeData}
+        statisticsDetail={cache.statistics || null}
+        shots={seasonShots?.shots || []}
+        shotsLoading={shotsLoading}
+        shotsProgress={shotsProgress}
+        baseline={effectiveBaseline}
+        leagueShortName={leagueShortName}
+        onEnsureData={handleEnsureSeasonShareData}
+        onClose={() => setSeasonShareOpen(false)}
+      />
     </div>
   );
 }

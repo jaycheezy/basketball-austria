@@ -1,4 +1,4 @@
-import { Tv } from 'lucide-react';
+import { Image as ImageIcon, Tv } from 'lucide-react';
 import {
   formatDateTimeBadge,
   formatPeriodShort,
@@ -15,6 +15,7 @@ interface ScoreboardHeroProps {
   leagueName?: string;
   standingsByEntity: Record<string, StandingRow>;
   onOpenTeam: (entityId: string) => void;
+  onShareFinalCard?: () => void;
 }
 
 export function ScoreboardHero({
@@ -23,6 +24,7 @@ export function ScoreboardHero({
   leagueName,
   standingsByEntity,
   onOpenTeam,
+  onShareFinalCard,
 }: ScoreboardHeroProps) {
   const { msg } = useI18n();
   const source = detail?.fixture || summary;
@@ -183,6 +185,25 @@ export function ScoreboardHero({
                 <span className="hero-status">{time || msg('TBD', 'Offen')}</span>
                 <span className="hero-substatus">{date}</span>
               </>
+            )}
+            {hasScores && (finished || live) && onShareFinalCard && (
+              <button
+                type="button"
+                className="hero-share-card-btn"
+                onClick={onShareFinalCard}
+                title={
+                  finished
+                    ? msg('Share Final Graphic', 'Ergebnis-Grafik teilen')
+                    : msg('Share Score Graphic', 'Spielstand-Grafik teilen')
+                }
+                aria-label={
+                  finished
+                    ? msg('Share Final Graphic', 'Ergebnis-Grafik teilen')
+                    : msg('Share Score Graphic', 'Spielstand-Grafik teilen')
+                }
+              >
+                <ImageIcon size={13} aria-hidden="true" />
+              </button>
             )}
             {broadcast &&
               (broadcast.broadcastURL ? (

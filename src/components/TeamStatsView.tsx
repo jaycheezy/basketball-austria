@@ -15,13 +15,15 @@ import {
   computeGameAdvancedStats,
   extractAnalysisPeriods,
 } from '../teamAnalytics';
-import type { FixtureDetailData } from '../types';
+import type { Competitor, FixtureDetailData, PlayerBoxRow } from '../types';
+import { GameRotationsCard } from './GameRotationsCard';
 
 interface TeamStatsViewProps {
   detail: FixtureDetailData;
   analysisDetail: FixtureDetailData | null;
   pbpDetail?: FixtureDetailData | null;
   onEnsurePbp?: () => void;
+  onSelectPlayer?: (player: PlayerBoxRow, team: Competitor) => void;
 }
 
 interface StatRowSpec {
@@ -37,6 +39,7 @@ export function TeamStatsView({
   analysisDetail,
   pbpDetail = null,
   onEnsurePbp,
+  onSelectPlayer,
 }: TeamStatsViewProps) {
   const [selectedPeriodMetric, setSelectedPeriodMetric] = useState<string>('points');
   const { lang, msg } = useI18n();
@@ -623,6 +626,17 @@ export function TeamStatsView({
           </div>
         </div>
       )}
+
+      {/* Rotation & 5-Man Lineups (shown when PBP tracks substitutions) */}
+      <GameRotationsCard
+        detail={detail}
+        pbpDetail={pbpDetail}
+        home={home}
+        away={away}
+        homeColor={homeColor}
+        awayColor={awayColor}
+        onSelectPlayer={onSelectPlayer}
+      />
 
       {renderGroup(msg('Shooting Splits', 'Wurfquoten'), shootingRows)}
       {shotTypeRows.length > 0 &&

@@ -1,18 +1,36 @@
-import type { PlayerGameCardData } from './gameCardMetrics';
+import {
+  selectShotCastArcShots,
+  type PlayerGameCardData,
+} from './gameCardMetrics';
 import { formatSignedNumber, type NormalizedShot } from './shotZones';
 
 export const CARD_WIDTH = 1080;
 export const CARD_HEIGHT = 1350;
 
 export type GameCardVariant = 'takeover' | 'arcs' | 'floorGeneral' | 'paintGlass';
-export type GameCardArcMode = 'threes' | 'all';
 
 export interface RenderGameCardOptions {
   variant?: GameCardVariant;
-  arcMode?: GameCardArcMode;
   portraitImage?: HTMLImageElement | null;
   homeLogoImage?: HTMLImageElement | null;
   awayLogoImage?: HTMLImageElement | null;
+}
+
+/**
+ * Physically natural parabolic apex height: high majestic arcs for 3PT shots,
+ * medium arcs for mid-range jumpers, and compact teardrop arcs for close paint finishes.
+ */
+export function computeShotArcApexBoost(
+  svgX: number,
+  svgY: number,
+  isThree: boolean,
+  extraLift = 0
+): number {
+  const dist = Math.hypot(svgX - 75, svgY - 15.2);
+  const base = isThree
+    ? Math.max(128, Math.min(170, 78 + dist * 1.08))
+    : Math.max(52, Math.min(132, 44 + dist * 1.55));
+  return base + extraLift;
 }
 
 function hexToRgb(hex: string): [number, number, number] {
@@ -25,12 +43,12 @@ function hexToRgb(hex: string): [number, number, number] {
   ];
 }
 
-function rgba(rgb: [number, number, number], a: number): string {
+export function rgba(rgb: [number, number, number], a: number): string {
   return `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${a})`;
 }
 
 /** Boost dark/muted team colors so accents stay vivid on dark OLED backgrounds */
-function vividAccent(hex: string): [number, number, number] {
+export function vividAccent(hex: string): [number, number, number] {
   const [r, g, b] = hexToRgb(hex);
   const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
   if (lum < 75) {
@@ -44,7 +62,7 @@ function vividAccent(hex: string): [number, number, number] {
 }
 
 /** Ensure opponent color on the Game Flow ribbon stays visually distinct from the player's team color */
-function distinctOpponentRgb(
+export function distinctOpponentRgb(
   teamRgb: [number, number, number],
   oppHex: string
 ): [number, number, number] {
@@ -60,19 +78,26 @@ function distinctOpponentRgb(
 }
 
 /** Draw a crisp vector flame icon (used beside a hot takeover quarter on the canvas) */
-function drawFlameIcon(
+export function drawFlameIcon(
   ctx: CanvasRenderingContext2D,
   cx: number,
   cy: number,
-  h = 22
+  h = 22,
+  scale = 1,
+  glowBoost = 1
 ) {
   ctx.save();
+  if (scale !== 1) {
+    ctx.translate(cx, cy);
+    ctx.scale(scale, scale);
+    ctx.translate(-cx, -cy);
+  }
   const w = h * 0.68;
   const top = cy - h * 0.54;
   const bot = cy + h * 0.46;
 
-  ctx.shadowColor = 'rgba(251, 146, 60, 0.85)';
-  ctx.shadowBlur = 10;
+  ctx.shadowColor = `rgba(251, 146, 60, ${Math.min(1, 0.85 * glowBoost)})`;
+  ctx.shadowBlur = 10 * glowBoost;
   ctx.beginPath();
   ctx.moveTo(cx, top);
   ctx.bezierCurveTo(cx + w * 0.65, cy - h * 0.1, cx + w * 0.72, bot, cx, bot);
@@ -99,7 +124,7 @@ function drawFlameIcon(
 }
 
 /** Draw a team logo cleanly inside a square box, or a sleek dark crest badge fallback */
-function drawTeamCrest(
+export function drawTeamCrest(
   ctx: CanvasRenderingContext2D,
   img: HTMLImageElement | null | undefined,
   code: string,
@@ -140,7 +165,7 @@ function drawTeamCrest(
  * 2.5D Isometric projection of the 150x140 FIBA half-court onto the 1080x1350 poster.
  * Backboard sits upper-right, half-court sits lower-left, z lifts vertically off the floor.
  */
-function project3D(svgX: number, svgY: number, z = 0): [number, number] {
+export function project3D(svgX: number, svgY: number, z = 0): [number, number] {
   const cx = 540;
   const cy = 720;
   const x = (svgX - 75) / 75; // -1 (left sideline) .. +1 (right sideline)
@@ -150,7 +175,7 @@ function project3D(svgX: number, svgY: number, z = 0): [number, number] {
   return [sx, sy];
 }
 
-function drawRoundedRect(
+export function drawRoundedRect(
   ctx: CanvasRenderingContext2D,
   x: number,
   y: number,
@@ -168,7 +193,7 @@ function drawRoundedRect(
   ctx.closePath();
 }
 
-function drawProjectedPolyline(
+export function drawProjectedPolyline(
   ctx: CanvasRenderingContext2D,
   points: Array<[number, number, number?]>,
   close = false
@@ -184,7 +209,7 @@ function drawProjectedPolyline(
   if (close) ctx.closePath();
 }
 
-function sampleArc(
+export function sampleArc(
   cx: number,
   cy: number,
   radius: number,
@@ -203,7 +228,7 @@ function sampleArc(
 }
 
 /** Draw an isometric circle lying flat on the floor at (svgX, svgY) with radius `r` in SVG units */
-function drawFloorRing(
+export function drawFloorRing(
   ctx: CanvasRenderingContext2D,
   svgX: number,
   svgY: number,
@@ -211,10 +236,14 @@ function drawFloorRing(
   stroke: string,
   lineWidth: number,
   glowColor?: string,
-  fill?: string
+  fill?: string,
+  alpha = 1
 ) {
   const pts = sampleArc(svgX, svgY, r, 0, Math.PI * 2, 28, 0);
   ctx.save();
+  if (alpha < 1) {
+    ctx.globalAlpha = Math.max(0, alpha);
+  }
   if (glowColor) {
     ctx.shadowColor = glowColor;
     ctx.shadowBlur = 18;
@@ -231,10 +260,11 @@ function drawFloorRing(
 }
 
 /** Draw a subtle flat isometric X on the court floor for missed attempts */
-function drawFloorMiss(
+export function drawFloorMiss(
   ctx: CanvasRenderingContext2D,
   svgX: number,
-  svgY: number
+  svgY: number,
+  alpha = 1
 ) {
   const d = 2.6;
   const [x1, y1] = project3D(svgX - d, svgY - d, 0);
@@ -243,6 +273,9 @@ function drawFloorMiss(
   const [x4, y4] = project3D(svgX - d, svgY + d, 0);
 
   ctx.save();
+  if (alpha < 1) {
+    ctx.globalAlpha = Math.max(0, alpha);
+  }
   ctx.strokeStyle = 'rgba(226, 232, 240, 0.36)';
   ctx.lineWidth = 3.1;
   ctx.lineCap = 'round';
@@ -264,8 +297,7 @@ function drawShotArc(
 ) {
   const rimX = 75;
   const rimY = 15.2;
-  const dist = Math.hypot(shot.svgX - rimX, shot.svgY - rimY);
-  const apexBoost = Math.max(88, Math.min(168, 78 + dist * 1.05));
+  const apexBoost = computeShotArcApexBoost(shot.svgX, shot.svgY, shot.isThree);
 
   const steps = 40;
   const pts: Array<[number, number]> = [];
@@ -308,16 +340,16 @@ function drawShotArc(
   tracePath();
   ctx.stroke();
 
-  // Pass 2: Medium luminous amber-gold body
+  // Pass 2: Medium luminous body
   ctx.shadowBlur = 12;
   ctx.strokeStyle = rgba(arcRgb, 0.62);
   ctx.lineWidth = 6.5;
   tracePath();
   ctx.stroke();
 
-  // Pass 3: Crisp incandescent core
+  // Pass 3: Crisp incandescent core (warm gold-white for 3PT, pure white for 2PT)
   ctx.shadowBlur = 4;
-  ctx.strokeStyle = '#fef3c7';
+  ctx.strokeStyle = shot.isThree ? '#fef3c7' : '#ffffff';
   ctx.lineWidth = 2.6;
   tracePath();
   ctx.stroke();
@@ -325,7 +357,12 @@ function drawShotArc(
 }
 
 /** Draw the 3D basketball hoop, translucent glass backboard, stanchion, and net */
-function draw3DHoopAndBackboard(ctx: CanvasRenderingContext2D, rimZ: number) {
+export function draw3DHoopAndBackboard(
+  ctx: CanvasRenderingContext2D,
+  rimZ: number,
+  netRipple = 0,
+  isClutchSplash = false
+) {
   const rimX = 75;
   const rimY = 15.2;
   const bbY = 11.5;
@@ -400,7 +437,9 @@ function draw3DHoopAndBackboard(ctx: CanvasRenderingContext2D, rimZ: number) {
   glassGrad.addColorStop(1, 'rgba(255, 255, 255, 0.14)');
   ctx.fillStyle = glassGrad;
   ctx.fill();
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
+  ctx.strokeStyle = isClutchSplash
+    ? 'rgba(254, 240, 138, 0.9)'
+    : 'rgba(255, 255, 255, 0.72)';
   ctx.lineWidth = 2.6;
   ctx.stroke();
 
@@ -415,15 +454,29 @@ function draw3DHoopAndBackboard(ctx: CanvasRenderingContext2D, rimZ: number) {
     ],
     true
   );
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.52)';
+  ctx.strokeStyle = isClutchSplash
+    ? 'rgba(251, 191, 36, 0.8)'
+    : 'rgba(255, 255, 255, 0.52)';
   ctx.lineWidth = 1.7;
   ctx.stroke();
 
-  // 3) Subtle White Net hanging beneath the rim
+  // 3) Subtle White Net hanging beneath the rim (reacts gently when a shot splashes)
+  const netExpand = 1 + netRipple * (isClutchSplash ? 0.65 : 0.46);
+  const netLift = netRipple * (isClutchSplash ? 8 : 6);
   const rimPts = sampleArc(rimX, rimY, 3.1, 0, Math.PI * 2, 14, rimZ);
-  const netBottomPts = sampleArc(rimX, rimY, 1.85, 0, Math.PI * 2, 14, rimZ - 26);
-  ctx.strokeStyle = 'rgba(241, 245, 249, 0.44)';
-  ctx.lineWidth = 1.15;
+  const netBottomPts = sampleArc(
+    rimX,
+    rimY,
+    1.85 * netExpand,
+    0,
+    Math.PI * 2,
+    14,
+    rimZ - 26 + netLift
+  );
+  ctx.strokeStyle = isClutchSplash
+    ? `rgba(254, 243, 199, ${0.52 + netRipple * 0.45})`
+    : `rgba(241, 245, 249, ${0.44 + netRipple * 0.4})`;
+  ctx.lineWidth = 1.15 + netRipple * 0.5;
   for (let i = 0; i < 14; i++) {
     const [tx, ty] = project3D(rimPts[i][0], rimPts[i][1], rimPts[i][2]);
     const nextIdx = (i + 2) % 14;
@@ -448,16 +501,22 @@ function draw3DHoopAndBackboard(ctx: CanvasRenderingContext2D, rimZ: number) {
 
   // 4) Orange Steel Rim
   const rimFull = sampleArc(rimX, rimY, 3.1, 0, Math.PI * 2, 28, rimZ);
-  ctx.shadowColor = 'rgba(249, 115, 22, 0.85)';
-  ctx.shadowBlur = 12;
+  ctx.shadowColor = isClutchSplash
+    ? 'rgba(251, 191, 36, 0.98)'
+    : 'rgba(249, 115, 22, 0.85)';
+  ctx.shadowBlur = 12 + netRipple * (isClutchSplash ? 24 : 14);
   drawProjectedPolyline(ctx, rimFull, true);
-  ctx.strokeStyle = '#fb923c';
-  ctx.lineWidth = 3.6;
+  ctx.strokeStyle = isClutchSplash
+    ? '#fef08a'
+    : netRipple > 0.2
+    ? '#fed7aa'
+    : '#fb923c';
+  ctx.lineWidth = isClutchSplash ? 4.2 : 3.6;
   ctx.stroke();
   ctx.restore();
 }
 
-function drawIsometricCourt(
+export function drawIsometricCourt(
   ctx: CanvasRenderingContext2D,
   accentRgb: [number, number, number]
 ) {
@@ -648,7 +707,7 @@ function drawIsometricCourt(
   ctx.restore();
 }
 
-function drawBasketballBadge(
+export function drawBasketballBadge(
   ctx: CanvasRenderingContext2D,
   cx: number,
   cy: number,
@@ -677,7 +736,7 @@ function drawBasketballBadge(
   ctx.restore();
 }
 
-function fitFontSize(
+export function fitFontSize(
   ctx: CanvasRenderingContext2D,
   text: string,
   maxWidth: number,
@@ -2752,20 +2811,20 @@ function renderPaintGlassRimPulseCard(
       ctx.restore();
     }
 
-    // Crisp BLK badge beside rightmost pillar
-    const [refX, refY] = projPaint(86, 26, 70);
+    // Crisp BLK badge anchored cleanly left of leftmost pillar (clear of backboard stanchion)
+    const [refX, refY] = projPaint(62, 22, 84);
     const blkText = `${data.blocks} BLK`;
     ctx.save();
     ctx.font = `700 16px ${fontDisplay}`;
     const bw = ctx.measureText(blkText).width + 24;
     const bh = 32;
-    const bxBox = Math.min(CARD_WIDTH - 64 - bw, refX + 52);
-    const byBox = Math.max(380, refY - 16);
+    const bxBox = Math.max(64, refX - bw - 56);
+    const byBox = Math.max(384, refY - 16);
     ctx.strokeStyle = rgba(violetBrightRgb, 0.55);
     ctx.lineWidth = 1.4;
     ctx.beginPath();
-    ctx.moveTo(refX + 8, refY);
-    ctx.lineTo(bxBox, byBox + bh / 2);
+    ctx.moveTo(refX - 8, refY);
+    ctx.lineTo(bxBox + bw, byBox + bh / 2);
     ctx.stroke();
 
     drawRoundedRect(ctx, bxBox, byBox, bw, bh, 10);
@@ -3134,11 +3193,6 @@ export function renderPlayerGameCard(
   const accentCss = rgba(accentRgb, 1);
   const goldRgb: [number, number, number] = [251, 191, 36]; // #fbbf24
 
-  // Determine effective arc mode: if 'threes' requested but player made 0 tracked threes, auto-upgrade to 'all'
-  const requestedMode = options.arcMode ?? 'threes';
-  const effectiveArcMode: GameCardArcMode =
-    requestedMode === 'threes' && data.trackedThreeMade === 0 ? 'all' : requestedMode;
-
   // =========================================================================
   // 1. STUDIO BACKGROUND + SUBTLE GRID + AMBIENT TEAM GLOW
   // =========================================================================
@@ -3369,22 +3423,16 @@ export function renderPlayerGameCard(
   drawIsometricCourt(ctx, accentRgb);
 
   const missedShots = data.shots.filter((s) => !s.made);
-  const madeShots = data.shots.filter((s) => s.made);
-  const arcShots =
-    effectiveArcMode === 'all'
-      ? madeShots
-      : madeShots.filter((s) => s.isThree);
-  const ringShots =
-    effectiveArcMode === 'all'
-      ? []
-      : madeShots.filter((s) => !s.isThree);
+  const arcSelection = selectShotCastArcShots(data.shots);
+  const { arcShots, ringShots, strategy, arcThreeCount, arcTwoCount, ringTwoCount } =
+    arcSelection;
 
   // Layer 4a: Subtle muted X marks on hardwood for misses
   for (const s of missedShots) {
     drawFloorMiss(ctx, s.svgX, s.svgY);
   }
 
-  // Layer 4b: Glowing isometric floor rings for made 2PT shots (when in 3PT Arcs mode)
+  // Layer 4b: Glowing isometric floor rings for un-arced made 2PT shots
   for (const s of ringShots) {
     drawFloorRing(
       ctx,
@@ -3435,12 +3483,26 @@ export function renderPlayerGameCard(
   }
 
   // Minimalist court legend (bottom-right beneath court)
-  const legendText =
-    data.shots.length === 0
-      ? ''
-      : effectiveArcMode === 'all'
-      ? `Arcs = Made FG (${data.trackedThreeMade + data.trackedTwoMade}-${data.shots.length}) · × Miss`
-      : `Arcs = Made 3PT (${data.trackedThreeMade}-${data.trackedThreeAtt}) · Rings = Made 2PT (${data.trackedTwoMade}-${data.trackedTwoAtt}) · × Miss`;
+  let legendText = '';
+  if (data.shots.length > 0) {
+    if (strategy === 'threes') {
+      legendText =
+        ringTwoCount > 0
+          ? `Arcs = Made 3PT (${data.trackedThreeMade}-${data.trackedThreeAtt}) · Rings = Made 2PT (${data.trackedTwoMade}-${data.trackedTwoAtt}) · × Miss`
+          : `Arcs = Made 3PT (${data.trackedThreeMade}-${data.trackedThreeAtt}) · × Miss`;
+    } else if (strategy === 'jumpers') {
+      legendText =
+        arcThreeCount > 0
+          ? `Gold = 3PT (${data.trackedThreeMade}-${data.trackedThreeAtt}) · Arcs = Mid 2PT (${arcTwoCount}) · Rings = Rim (${ringTwoCount}) · × Miss`
+          : `Arcs = Jumpers (${arcTwoCount}) · Rings = Rim (${ringTwoCount}) · × Miss`;
+    } else if (arcThreeCount > 0 && arcTwoCount > 0) {
+      legendText = `Gold = 3PT (${data.trackedThreeMade}-${data.trackedThreeAtt}) · Arcs = 2PT (${data.trackedTwoMade}-${data.trackedTwoAtt}) · × Miss`;
+    } else if (arcTwoCount > 0) {
+      legendText = `Arcs = Made 2PT (${data.trackedTwoMade}-${data.trackedTwoAtt}) · × Miss`;
+    } else {
+      legendText = `Arcs = Made 3PT (${data.trackedThreeMade}-${data.trackedThreeAtt}) · × Miss`;
+    }
+  }
 
   if (legendText) {
     ctx.save();

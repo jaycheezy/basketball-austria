@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowRight, Calendar, ChevronDown, MapPin, Share2, Users } from 'lucide-react';
+import { ArrowRight, Calendar, ChevronDown, MapPin, Share2, Ticket, Users } from 'lucide-react';
 import {
   formatDateTimeBadge,
   formatPeriodShort,
@@ -15,6 +15,16 @@ import type {
   StandingRow,
 } from '../types';
 import { CourtShotPlot } from './CourtShotPlot';
+import {
+  FloorGeneralGlyph,
+  PaintGlassGlyph,
+  ShotCastGlyph,
+  TakeoverGlyph,
+} from './GameCardGlyphs';
+import {
+  selectBoxScoreCardRecommendations,
+  type GameCardRecommendation,
+} from '../gameCardMetrics';
 import { extractNormalizedShots } from '../seasonShots';
 import { GameFlowChart } from './GameFlowChart';
 import { GameHighlightCard } from './HighlightsSection';
@@ -36,7 +46,11 @@ interface GamecastViewProps {
   onOpenMatchup?: () => void;
   onSwitchTab: (tab: 'boxscore' | 'pbp' | 'teamstats' | 'shotchart') => void;
   onSelectPlayer: (player: PlayerBoxRow, team: Competitor) => void;
-  onShareGameCard?: (player: PlayerBoxRow, team: Competitor) => void;
+  onShareGameCard?: (
+    player: PlayerBoxRow,
+    team: Competitor,
+    explicitRec?: GameCardRecommendation
+  ) => void;
   onOpenTeam: (entityId: string) => void;
 }
 
@@ -57,7 +71,7 @@ export function GamecastView({
 }: GamecastViewProps) {
   const [expandedPlayers, setExpandedPlayers] = useState<Record<string, boolean>>({});
   const allShots = useMemo(() => extractNormalizedShots(pbpDetail), [pbpDetail]);
-  const { msg } = useI18n();
+  const { lang, msg } = useI18n();
 
   const togglePlayerExpand = (personId: string) => {
     const nextOpen = !expandedPlayers[personId];
@@ -99,9 +113,40 @@ export function GamecastView({
   const officials = teamStaff?.matchOfficials || [];
   const homeCoach = (teamStaff?.[home.entityId] || []).find((s) => s.role === 'COACH');
   const awayCoach = (teamStaff?.[away.entityId] || []).find((s) => s.role === 'COACH');
+  const rawAttendance =
+    fixture.attendance ??
+    detail.banner?.fixture?.attendance ??
+    pbpDetail?.fixture?.attendance ??
+    pbpDetail?.banner?.fixture?.attendance;
+  const attendance =
+    typeof rawAttendance === 'number' && Number.isFinite(rawAttendance) && rawAttendance > 0
+      ? rawAttendance
+      : null;
 
   const homeEntity = statsRoot?.home?.entity;
   const awayEntity = statsRoot?.away?.entity;
+
+  const homeRecs = useMemo(() => {
+    if (!onShareGameCard) return new Map<string, GameCardRecommendation>();
+    return selectBoxScoreCardRecommendations({
+      rows: homeRows,
+      team: home,
+      opp: away,
+      pbpDetail,
+      maxPerTeam: 3,
+    });
+  }, [onShareGameCard, homeRows, home, away, pbpDetail]);
+
+  const awayRecs = useMemo(() => {
+    if (!onShareGameCard) return new Map<string, GameCardRecommendation>();
+    return selectBoxScoreCardRecommendations({
+      rows: awayRows,
+      team: away,
+      opp: home,
+      pbpDetail,
+      maxPerTeam: 3,
+    });
+  }, [onShareGameCard, awayRows, away, home, pbpDetail]);
 
   const matchedHighlights = useMemo(
     () =>
@@ -224,15 +269,25 @@ export function GamecastView({
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             {[
-              { player: topHome, team: home, color: homeColor },
-              { player: topAway, team: away, color: awayColor },
+              { player: topHome, team: home, color: homeColor, recs: homeRecs },
+              { player: topAway, team: away, color: awayColor, recs: awayRecs },
             ]
               .filter((x) => x.player)
-              .map(({ player, team, color }) => {
+              .map(({ player, team, color, recs }) => {
                 if (!player) return null;
                 const s = player.statistics || {};
                 const isExpanded = !!expandedPlayers[player.personId];
                 const playerShots = allShots.filter((sh) => sh.personId === player.personId);
+                const quickRec = recs.get(player.personId);
+                const quickRecLabel = quickRec
+                  ? quickRec.variant === 'takeover'
+                    ? 'Game Takeover'
+                    : quickRec.variant === 'floorGeneral'
+                    ? 'Floor General'
+                    : quickRec.variant === 'paintGlass'
+                    ? 'Paint & Glass'
+                    : 'Shot Cast'
+                  : '';
 
                 return (
                   <div
@@ -245,21 +300,29 @@ export function GamecastView({
                       overflow: 'hidden',
                     }}
                   >
-                    <button
-                      type="button"
-                      aria-expanded={isExpanded}
-                      onClick={() => togglePlayerExpand(player.personId)}
+                    <div
                       style={{
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'space-between',
                         gap: 10,
                         padding: 10,
-                        textAlign: 'left',
                         width: '100%',
                       }}
                     >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                      <button
+                        type="button"
+                        aria-expanded={isExpanded}
+                        onClick={() => togglePlayerExpand(player.personId)}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 10,
+                          minWidth: 0,
+                          flex: 1,
+                          textAlign: 'left',
+                        }}
+                      >
                         {player.personImage ? (
                           <img
                             src={player.personImage}
@@ -306,9 +369,32 @@ export function GamecastView({
                             {team.code || team.name} · #{player.bib || '-'} {player.position || ''}
                           </div>
                         </div>
-                      </div>
+                      </button>
 
-                      <div
+                      {quickRec && onShareGameCard && (
+                        <button
+                          type="button"
+                          className={`box-share-pill ${quickRec.variant}`}
+                          title={`1-tap Share: ${quickRecLabel} (${quickRec.reason})`}
+                          aria-label={`Share ${quickRecLabel} card for ${player.personName} (${quickRec.reason})`}
+                          onClick={() => onShareGameCard(player, team, quickRec)}
+                        >
+                          {quickRec.variant === 'takeover' ? (
+                            <TakeoverGlyph size={13} />
+                          ) : quickRec.variant === 'floorGeneral' ? (
+                            <FloorGeneralGlyph size={13} />
+                          ) : quickRec.variant === 'paintGlass' ? (
+                            <PaintGlassGlyph size={13} />
+                          ) : (
+                            <ShotCastGlyph size={13} />
+                          )}
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        aria-expanded={isExpanded}
+                        onClick={() => togglePlayerExpand(player.personId)}
                         style={{
                           display: 'flex',
                           alignItems: 'center',
@@ -338,8 +424,8 @@ export function GamecastView({
                             marginLeft: 2,
                           }}
                         />
-                      </div>
-                    </button>
+                      </button>
+                    </div>
 
                     {isExpanded && (
                       <div
@@ -358,6 +444,8 @@ export function GamecastView({
                             awayColor={color}
                             showTeamLegend={false}
                             compact={true}
+                            defaultMode="dots"
+                            hideControls={true}
                           />
                         ) : (
                           <div
@@ -388,7 +476,7 @@ export function GamecastView({
                             <button
                               type="button"
                               className="share-card-trigger-btn"
-                              onClick={() => onShareGameCard(player, team)}
+                              onClick={() => onShareGameCard(player, team, quickRec)}
                               style={{ padding: '6px 10px', fontSize: 12 }}
                             >
                               <Share2 size={13} />
@@ -628,6 +716,14 @@ export function GamecastView({
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: 'var(--text-secondary)' }}>
               <MapPin size={15} />
               <span>{fixture.venue}</span>
+            </div>
+          )}
+          {attendance != null && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: 'var(--text-secondary)' }}>
+              <Ticket size={15} />
+              <span>
+                {msg('Attendance', 'Zuschauer')}: {attendance.toLocaleString(lang === 'de' ? 'de-AT' : 'en-US')}
+              </span>
             </div>
           )}
           {(homeCoach || awayCoach) && (

@@ -38,6 +38,7 @@ export interface GameCardAssistedShot {
   scoreLabel: string;
   calloutText: string;
   isClutch: boolean;
+  t?: number;
 }
 
 export interface GameCardAssistRecipient {
@@ -63,10 +64,95 @@ export interface AssistedPointsBreakdown {
 
 export interface GameCardRecommendation {
   variant: 'takeover' | 'arcs' | 'floorGeneral' | 'paintGlass';
-  arcMode: 'threes' | 'all';
   reason: string;
   badgeLabel: 'Takeover' | 'Shot Cast' | 'Floor General' | 'Paint & Glass';
   earned?: boolean;
+}
+
+export type ShotCastArcStrategy = 'threes' | 'jumpers' | 'all';
+
+export interface ShotCastArcSelection {
+  arcShots: NormalizedShot[];
+  ringShots: NormalizedShot[];
+  strategy: ShotCastArcStrategy;
+  arcThreeCount: number;
+  arcTwoCount: number;
+  ringTwoCount: number;
+}
+
+const SHOT_CAST_RIM_X = 75;
+const SHOT_CAST_RIM_Y = 15.2;
+// ~1.5m restricted-area / point-blank rim radius (10 SVG units = 1m)
+const SHOT_CAST_RIM_RADIUS = 15;
+
+/**
+ * Smartly decides which made shots should render as soaring 3D arcs vs glowing floor rings
+ * on a Shot Cast card (eliminating the manual 3PT / All Made toggle):
+ *  - 3+ made 3PT: golden 3PT arcs are the hero; made 2PTs stay as glowing floor rings.
+ *  - 0-2 made 3PT with 6+ total makes and 3+ outside shots (3PT + mid-range/floater 2PT):
+ *    arc all 3PTs & non-rim 2PT jumpers, and ring point-blank rim finishes to keep the hoop clean.
+ *  - Otherwise (e.g. 2 made 3PT + 3 made 2PT, or a pure slasher with <= 10 makes):
+ *    arc all made field goals (gold for 3PT, team accent for 2PT).
+ */
+export function selectShotCastArcShots(
+  shots: NormalizedShot[]
+): ShotCastArcSelection {
+  const made = shots.filter((s) => s.made);
+  const madeThrees = made.filter((s) => s.isThree);
+  const madeTwos = made.filter((s) => !s.isThree);
+  const isRimTwo = (s: NormalizedShot) =>
+    Math.hypot(s.svgX - SHOT_CAST_RIM_X, s.svgY - SHOT_CAST_RIM_Y) <=
+    SHOT_CAST_RIM_RADIUS;
+  const madeMidTwos = madeTwos.filter((s) => !isRimTwo(s));
+  const madeRimTwos = madeTwos.filter((s) => isRimTwo(s));
+
+  if (madeThrees.length >= 3) {
+    return {
+      arcShots: madeThrees,
+      ringShots: madeTwos,
+      strategy: 'threes',
+      arcThreeCount: madeThrees.length,
+      arcTwoCount: 0,
+      ringTwoCount: madeTwos.length,
+    };
+  }
+
+  if (
+    madeRimTwos.length > 0 &&
+    madeThrees.length + madeMidTwos.length >= 3 &&
+    made.length >= 6
+  ) {
+    const arcShots = [...madeThrees, ...madeMidTwos];
+    return {
+      arcShots,
+      ringShots: madeRimTwos,
+      strategy: 'jumpers',
+      arcThreeCount: madeThrees.length,
+      arcTwoCount: madeMidTwos.length,
+      ringTwoCount: madeRimTwos.length,
+    };
+  }
+
+  if (made.length <= 10 || madeThrees.length + madeMidTwos.length < 2) {
+    return {
+      arcShots: made,
+      ringShots: [],
+      strategy: 'all',
+      arcThreeCount: madeThrees.length,
+      arcTwoCount: madeTwos.length,
+      ringTwoCount: 0,
+    };
+  }
+
+  const arcShots = [...madeThrees, ...madeMidTwos];
+  return {
+    arcShots,
+    ringShots: madeRimTwos,
+    strategy: 'jumpers',
+    arcThreeCount: madeThrees.length,
+    arcTwoCount: madeMidTwos.length,
+    ringTwoCount: madeRimTwos.length,
+  };
 }
 
 export interface GameCardQuarterPaintPulse {
@@ -76,6 +162,13 @@ export interface GameCardQuarterPaintPulse {
   paintPoints: number;
   blocks: number;
   isPeak: boolean;
+}
+
+export interface GameCardPaintEvent {
+  kind: 'rebound' | 'oreb' | 'dreb' | 'block' | 'paintMake';
+  t: number;
+  periodId: number;
+  eventId?: string;
 }
 
 export interface GameCardFlowPoint {
@@ -123,6 +216,7 @@ export interface GameCardSpotlightShot {
   scoreLabel: string;
   calloutText: string;
   isClutch: boolean;
+  t?: number;
 }
 
 export interface GameCardFlowData {
@@ -202,6 +296,7 @@ export interface PlayerGameCardData {
   pointsOverExpected: number | null;
 
   shots: NormalizedShot[];
+  shotElapsedSec?: Record<string, number>;
   trackedThreeMade: number;
   trackedThreeAtt: number;
   trackedTwoMade: number;
@@ -231,6 +326,7 @@ export interface PlayerGameCardData {
   paintShotsAtt: number;
   spotlightPaintShot: GameCardSpotlightShot | null;
   quarterPaintPulse: GameCardQuarterPaintPulse[];
+  paintTimelineEvents?: GameCardPaintEvent[];
 }
 
 function shortTeamCode(comp?: Competitor | null): string {
@@ -300,6 +396,7 @@ function buildTakeoverTimeline(params: {
   gameFlow: GameCardFlowData;
   quarterPoints: GameCardQuarterSplit[];
   spotlightShot: GameCardSpotlightShot | null;
+  shotElapsedSec: Record<string, number>;
 } {
   const { pbpDetail, playerId, teamId, oppId, homeId, awayId, shots, boxPoints } = params;
   const periods = pbpDetail?.periodData || [];
@@ -315,6 +412,7 @@ function buildTakeoverTimeline(params: {
       },
       quarterPoints: [],
       spotlightShot: null,
+      shotElapsedSec: {},
     };
   }
 
@@ -329,6 +427,7 @@ function buildTakeoverTimeline(params: {
   const boundaries: GameCardPeriodBoundary[] = [];
   const scoringPins: GameCardScoringPin[] = [];
   const quarterTotals = new Map<number, number>();
+  const shotElapsedSec: Record<string, number> = {};
 
   let maxT = 0;
   let maxTeamLead = 0;
@@ -400,6 +499,14 @@ function buildTakeoverTimeline(params: {
           curHomeScore = hs;
           curAwayScore = as;
         }
+      }
+
+      if (
+        ev.personId === playerId &&
+        ev.eventId &&
+        (ev.eventType === '2pt' || ev.eventType === '3pt')
+      ) {
+        shotElapsedSec[ev.eventId] = t;
       }
 
       if (
@@ -498,6 +605,7 @@ function buildTakeoverTimeline(params: {
                   scoreLabel,
                   calloutText,
                   isClutch,
+                  t,
                 },
               };
             }
@@ -554,6 +662,7 @@ function buildTakeoverTimeline(params: {
     },
     quarterPoints,
     spotlightShot: bestSpot ? bestSpot.shot : null,
+    shotElapsedSec,
   };
 }
 
@@ -586,6 +695,7 @@ function buildPaintAndGlassDetails(params: {
   paintShotsAtt: number;
   spotlightPaintShot: GameCardSpotlightShot | null;
   quarterPaintPulse: GameCardQuarterPaintPulse[];
+  paintTimelineEvents: GameCardPaintEvent[];
 } {
   const { pbpDetail, playerId, homeId, awayId, shots } = params;
 
@@ -602,6 +712,7 @@ function buildPaintAndGlassDetails(params: {
       paintShotsAtt,
       spotlightPaintShot: null,
       quarterPaintPulse: [],
+      paintTimelineEvents: [],
     };
   }
 
@@ -609,12 +720,22 @@ function buildPaintAndGlassDetails(params: {
   for (const sh of shots) shotsByEventId.set(sh.eventId, sh);
 
   const pulseRows: GameCardQuarterPaintPulse[] = [];
+  const paintTimelineEvents: GameCardPaintEvent[] = [];
   let bestInterior: { score: number; shot: GameCardSpotlightShot } | null = null;
   let totalPulseSignal = 0;
+  let runningMaxT = 0;
 
   for (const p of periods) {
     const events = (p.events || []) as PlayByPlayEvent[];
     if (!p.started && events.length === 0) continue;
+
+    const durMin = p.durationMinutes || (p.isOvertime || p.periodId > 4 ? 5 : 10);
+    const durSec = durMin * 60;
+    const startSec =
+      p.elapsedMinutesBeforePeriod != null
+        ? p.elapsedMinutesBeforePeriod * 60
+        : runningMaxT;
+    const endSec = startSec + durSec;
 
     let qReb = 0;
     let qPaintPts = 0;
@@ -623,11 +744,33 @@ function buildPaintAndGlassDetails(params: {
     for (const ev of events) {
       if (ev.personId !== playerId) continue;
       const et = (ev.eventType || '').trim().toLowerCase();
+      const rem = parseClockRemainingSeconds(ev.clock);
+      const elapsedInP = Math.max(0, Math.min(durSec, durSec - rem));
+      const t = startSec + elapsedInP;
 
       if (et === 'rebound') {
         qReb += 1;
+        const subRaw = `${ev.eventSubType || ''} ${ev.desc || ''}`.toLowerCase();
+        const rebKind: GameCardPaintEvent['kind'] =
+          subRaw.includes('off') || subRaw.includes('offensiv')
+            ? 'oreb'
+            : subRaw.includes('def') || subRaw.includes('defensiv')
+            ? 'dreb'
+            : 'rebound';
+        paintTimelineEvents.push({
+          kind: rebKind,
+          t,
+          periodId: p.periodId,
+          eventId: ev.eventId,
+        });
       } else if (et === 'block') {
         qBlk += 1;
+        paintTimelineEvents.push({
+          kind: 'block',
+          t,
+          periodId: p.periodId,
+          eventId: ev.eventId,
+        });
       } else if (et === '2pt' && ev.success === true) {
         const norm = shotsByEventId.get(ev.eventId);
         const inPaint = norm
@@ -635,6 +778,12 @@ function buildPaintAndGlassDetails(params: {
           : isInteriorPlaySubType(ev);
         if (inPaint) {
           qPaintPts += 2;
+          paintTimelineEvents.push({
+            kind: 'paintMake',
+            t,
+            periodId: p.periodId,
+            eventId: ev.eventId,
+          });
         }
         // Track highest-leverage interior make inside zoomed paint frame
         if (norm && norm.svgX >= 18 && norm.svgX <= 132 && norm.svgY <= 78) {
@@ -671,6 +820,7 @@ function buildPaintAndGlassDetails(params: {
                 scoreLabel,
                 calloutText,
                 isClutch: p.periodId >= 4,
+                t,
               },
             };
           }
@@ -678,6 +828,7 @@ function buildPaintAndGlassDetails(params: {
       }
     }
 
+    if (endSec > runningMaxT) runningMaxT = endSec;
     totalPulseSignal += qReb + qPaintPts + qBlk;
     pulseRows.push({
       periodId: p.periodId,
@@ -714,6 +865,7 @@ function buildPaintAndGlassDetails(params: {
     paintShotsAtt,
     spotlightPaintShot: bestInterior ? bestInterior.shot : null,
     quarterPaintPulse,
+    paintTimelineEvents,
   };
 }
 
@@ -781,8 +933,17 @@ export function computeAssistedPointsFromPbp(
   const recipientMap = new Map<string, GameCardAssistRecipient>();
   let bestAssist: { score: number; shot: GameCardAssistedShot } | null = null;
 
+  let assistMaxT = 0;
   for (const period of pbpDetail.periodData) {
     const events = (period.events || []) as PlayByPlayEvent[];
+    const durMin =
+      period.durationMinutes || (period.isOvertime || period.periodId > 4 ? 5 : 10);
+    const durSec = durMin * 60;
+    const startSec =
+      period.elapsedMinutesBeforePeriod != null
+        ? period.elapsedMinutesBeforePeriod * 60
+        : assistMaxT;
+    const endSec = startSec + durSec;
     const usedShotIndices = new Set<number>();
 
     for (let i = 0; i < events.length; i++) {
@@ -844,6 +1005,10 @@ export function computeAssistedPointsFromPbp(
           .filter(Boolean)
           .join(' · ');
 
+        const remSec = parseClockRemainingSeconds(cand.clock || ev.clock);
+        const elapsedInP = Math.max(0, Math.min(durSec, durSec - remSec));
+        const assistT = startSec + elapsedInP;
+
         const assistedShot: GameCardAssistedShot = {
           eventId: cand.eventId,
           recipientId,
@@ -859,6 +1024,7 @@ export function computeAssistedPointsFromPbp(
           scoreLabel,
           calloutText,
           isClutch: period.periodId >= 4,
+          t: assistT,
         };
         assistedShots.push(assistedShot);
 
@@ -893,6 +1059,7 @@ export function computeAssistedPointsFromPbp(
         break;
       }
     }
+    if (endSec > assistMaxT) assistMaxT = endSec;
   }
 
   const recipients = Array.from(recipientMap.values()).sort(
@@ -960,7 +1127,6 @@ export function recommendGameCard(params: {
   const efgPct = fgAtt > 0 ? (fgMade + 0.5 * threeMade) / fgAtt : 0;
   const threePct = threeAtt > 0 ? threeMade / threeAtt : 0;
   const twoPct = twoAtt > 0 ? twoMade / twoAtt : 0;
-  const defaultArcMode: 'threes' | 'all' = threeMade >= 2 ? 'threes' : 'all';
 
   const doubleCats = [points, rebounds, assists, steals, blocks].filter(
     (v) => v >= 10
@@ -1009,7 +1175,6 @@ export function recommendGameCard(params: {
         : `${assists} AST · ${(assists / turnovers).toFixed(1)} A/TO`;
     return {
       variant: 'floorGeneral',
-      arcMode: defaultArcMode,
       reason,
       badgeLabel: 'Floor General',
       earned,
@@ -1035,7 +1200,6 @@ export function recommendGameCard(params: {
     }
     return {
       variant: 'paintGlass',
-      arcMode: defaultArcMode,
       reason,
       badgeLabel: 'Paint & Glass',
       earned,
@@ -1059,7 +1223,6 @@ export function recommendGameCard(params: {
     }
     return {
       variant: 'takeover',
-      arcMode: defaultArcMode,
       reason,
       badgeLabel: 'Takeover',
       earned,
@@ -1085,7 +1248,6 @@ export function recommendGameCard(params: {
     }
     return {
       variant: 'arcs',
-      arcMode: defaultArcMode,
       reason,
       badgeLabel: 'Shot Cast',
       earned,
@@ -1337,7 +1499,6 @@ export function selectBoxScoreCardRecommendations(params: {
         if (ast >= 7 && to <= 3) {
           finalRec = {
             variant: 'floorGeneral',
-            arcMode: threeM >= 2 ? 'threes' : 'all',
             reason: to === 0 ? `${ast} AST · 0 TO` : `${ast} AST · ${(ast / to).toFixed(1)} A/TO`,
             badgeLabel: 'Floor General',
             earned: true,
@@ -1345,7 +1506,6 @@ export function selectBoxScoreCardRecommendations(params: {
         } else if (blk >= 3 || (reb >= 10 && threeM <= 1)) {
           finalRec = {
             variant: 'paintGlass',
-            arcMode: threeM >= 2 ? 'threes' : 'all',
             reason: blk >= 3 ? `${reb} REB · ${blk} BLK` : `${reb} REB · ${item.points} PTS`,
             badgeLabel: 'Paint & Glass',
             earned: true,
@@ -1357,7 +1517,6 @@ export function selectBoxScoreCardRecommendations(params: {
               : `${item.points} PTS · ${twoM + threeM}-${twoA + threeA} FG`;
           finalRec = {
             variant: 'arcs',
-            arcMode: threeM >= 2 ? 'threes' : 'all',
             reason,
             badgeLabel: 'Shot Cast',
             earned: true,
@@ -1431,7 +1590,6 @@ export function resolvePlayerGameCard(params: {
     const pts = Number(s.points ?? 0) || 0;
     return {
       variant: 'arcs',
-      arcMode: threeM >= 2 ? 'threes' : 'all',
       reason:
         threeM >= 3
           ? `${threeM}-${threeA} 3PT`
@@ -1691,6 +1849,7 @@ export function buildPlayerGameCardData(params: {
     pointsOverExpected: shotSummary ? shotSummary.pointsOverExpected : null,
 
     shots,
+    shotElapsedSec: takeover.shotElapsedSec,
     trackedThreeMade,
     trackedThreeAtt,
     trackedTwoMade,
@@ -1721,5 +1880,6 @@ export function buildPlayerGameCardData(params: {
     paintShotsAtt: paintGlass.paintShotsAtt,
     spotlightPaintShot: paintGlass.spotlightPaintShot,
     quarterPaintPulse: paintGlass.quarterPaintPulse,
+    paintTimelineEvents: paintGlass.paintTimelineEvents,
   };
 }
